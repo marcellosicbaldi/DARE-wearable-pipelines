@@ -26,6 +26,13 @@ def build_quiet_periods(start_sleep, end_sleep, bursts):
     if bursts["end"].iloc[-1] < end_sleep:
         intervals.append((bursts["end"].iloc[-1], end_sleep))
 
+    if not intervals:
+        return pd.DataFrame({
+            "start": pd.Series(dtype=pd.DatetimeIndex([start_sleep]).dtype),
+            "end": pd.Series(dtype=pd.DatetimeIndex([end_sleep]).dtype),
+            "duration_s": pd.Series(dtype=float),
+        })
+
     quiet_periods = pd.DataFrame(intervals, columns=["start", "end"])
     quiet_periods["duration_s"] = (quiet_periods["end"] - quiet_periods["start"]).dt.total_seconds()
 

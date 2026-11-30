@@ -357,6 +357,8 @@ def run_hrv_pipeline(
     if sampling_frequency <= 0 or min_beats_per_window < 2:
         raise ValueError("Sampling frequency must be positive and at least two beats are required.")
     parameters = {k: v for k, v in locals().items() if k != "skip_existing"}
+    # Invalidate results made before off-cadence timestamp boundaries were split.
+    parameters["continuity_revision"] = 2
 
 
     output_dir = build_hrv_output_dir(
@@ -460,7 +462,8 @@ def run_hrv_pipeline(
         end_sleep = timestamp_in_timezone(row.spt_end, timezone)
 
         portions = continuous_intersections(acc_df.loc[start_sleep:end_sleep], ppg_df.loc[start_sleep:end_sleep],
-                                            gap_seconds=1.5 / sampling_frequency, acc_frequency=sampling_frequency, ppg_frequency=sampling_frequency)
+                                            gap_seconds=1.5 / sampling_frequency, acc_frequency=sampling_frequency,
+                                            ppg_frequency=sampling_frequency, split_irregular=True)
         for acc_portion, ppg_night in portions:
             start_sleep = max(acc_portion.index[0], ppg_night.index[0])
             end_sleep = min(acc_portion.index[-1], ppg_night.index[-1])

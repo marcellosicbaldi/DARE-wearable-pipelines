@@ -526,6 +526,11 @@ be assessed separately from temporary bad timestamp anchors.
 Empatica EmbracePlus sleep expects `silver/<participant>/<visit>/Empatica/acc.parquet` and
 `temp.parquet`. HR and HRV expect `ppg.parquet` and `acc.parquet`. HRV also uses
 sleep windows from `Empatica/sleep_circadian/sleep_output_all_guiders.csv`.
+HRV splits processing at recording gaps and isolated off-cadence intervals in
+either stream, without changing samples or timestamps. The median cadence must
+match the configured frequency; duplicate and reversed timestamps remain errors.
+The revised HRV completion signature prevents reuse of results from the older
+continuity policy when that pipeline is rerun.
 Optional diary, recruitment tracker and lower-back TIB inputs are configured
 privately. GENEActiv expects a participant/visit `.bin` recording; see the
 [DARE-FALLSPREDICT input conventions](src/fallspredict_pipeline/README.md).

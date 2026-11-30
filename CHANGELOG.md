@@ -4,6 +4,12 @@
 
 ## 0.3.0 — 2026-11-30
 
+- Split HRV processing at isolated off-cadence timestamp boundaries in either
+  wrist stream, retaining the original samples and times. Continue rejecting
+  a mismatched nominal frequency, duplicate timestamps and reversed time.
+  Invalidate older HRV completion signatures when rerunning that pipeline.
+- Return an empty quiet-period table when movement covers an entire HRV
+  processing segment, instead of failing on an untyped empty time column.
 - Honor the configured elapsed protocol limit in serial and parallel nonwear
   assessments. Include it in nonwear provenance and completion signatures;
   retain the historical sample cap when the elapsed limit is omitted.
