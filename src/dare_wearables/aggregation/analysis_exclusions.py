@@ -19,6 +19,7 @@ except ModuleNotFoundError:  # Python 3.10
 
 from dare_wearables.redcap.identity import normalize_subjects
 from dare_wearables.aggregation.minimum_data import apply_minimum_observations
+from dare_wearables.aggregation.sleep_selection import SELECTED_SLEEP_COLUMNS, add_prioritized_sleep
 
 
 @dataclass(frozen=True)
@@ -93,7 +94,7 @@ def apply_analysis_exclusions(frame: pd.DataFrame, *, exclusions: AnalysisExclus
     required = {"group", "subject", "visit"}
     if missing := required.difference(frame.columns):
         raise ValueError(f"Analysis exclusions require columns: {sorted(missing)}")
-    out = frame.drop(columns=list(EXCLUDED_ANALYSIS_COLUMNS), errors="ignore").copy()
+    out = frame.copy()
     subjects = normalize_subjects(out["subject"])
     t0 = out["visit"].eq("T0").fillna(False)
     hrv_mask = (
@@ -108,9 +109,14 @@ def apply_analysis_exclusions(frame: pd.DataFrame, *, exclusions: AnalysisExclus
         if column in out:
             out[column] = out[column].mask(hrv_mask)
     for column in out.columns:
-        if column.startswith(SLEEP_CIRCADIAN_ACTIVITY_PREFIXES):
+        if column.startswith(SLEEP_CIRCADIAN_ACTIVITY_PREFIXES) or column in SELECTED_SLEEP_COLUMNS:
             out[column] = out[column].mask(sleep_mask)
     for flag, mask in (("rmssd_sdnn_exclusion", hrv_mask), ("sleep_circadian_exclusion", sleep_mask)):
         out[flag] = mask.astype("int8")
         out[f"{flag}_method"] = pd.Series("visual inspection", index=out.index, dtype="string").where(mask)
+    # The selector applies the same three-night gate before source clocks are
+    # intentionally omitted. Excluded-only columns must not acquire new count
+    # requirements; the final minimum pass checks all retained measurements.
+    out = add_prioritized_sleep(out)
+    out = out.drop(columns=list(EXCLUDED_ANALYSIS_COLUMNS), errors="ignore")
     return apply_minimum_observations(out)

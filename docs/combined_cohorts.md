@@ -143,6 +143,41 @@ rows. The presence flags are the exception: a missing source is explicitly `0`.
 The column coverage file distinguishes a column absent from one site's schema
 from a present column whose observations happen to be missing.
 
+## Prioritized sleep variables
+
+Production assembly adds one set of `sleep_*` variables, preserving the
+guider-specific columns. Source selection occurs **per participant**, after
+manual exclusions and minimum-data masks:
+
+1. Use `sleep_diary` when diary-guided TST is available and at least three
+   diary nights qualify under the existing rules.
+2. Otherwise use `HDCZA` when HDCZA-guided TST is available with at least three
+   qualifying nights.
+3. Otherwise leave the selected source, count and measurements missing.
+
+`sleep_source` records `sleep_diary` or `HDCZA`, and `sleep_n_valid_nights`
+records the chosen source's count. All selected measurements use that same
+source. A missing individual metric stays missing; it does not borrow another
+guider's value. Lower-back-guided sleep is not a fallback. This does not combine
+diary and HDCZA nights within a participant or change which nights qualify.
+
+The selected columns are `sleep_tst_min`, `sleep_waso_min`,
+`sleep_spt_duration_min`, `sleep_efficiency`, `sleep_n_awakenings`,
+`sleep_longest_sleep_bout_min`, `sleep_longest_wake_bout_min`,
+`sleep_fragmentation_awakenings_per_hour_tst`, `sleep_spt_start_clock_h`,
+`sleep_spt_end_clock_h`, `sleep_guider_start_clock_h` and
+`sleep_guider_end_clock_h`. The selected clock variables are built before the
+existing HDCZA source-clock column omissions.
+
+SPT duration is the elapsed interval from each night's `spt_start` to
+`spt_end`, in minutes, including wake time inside that period. Nightly durations
+are calculated before taking the mean or median, using the same eligible
+nights as the other measurements. It is not calculated by subtracting
+aggregated clock times, or by adding TST and WASO. The sleep aggregation also
+exports `sleep_diary_spt_duration_min`, `hdcza_spt_duration_min` and
+`lower_back_spt_duration_min`. Older participant-only exports without SPT
+duration retain a missing duration until their nightly source is refreshed.
+
 ## Measurement exclusions and final column selection
 
 Participant IDs are never embedded in the published package. Supply a private

@@ -11,6 +11,7 @@ import pandas as pd
 
 from dare_wearables.redcap.schema import NON_SENSOR_COLUMNS
 from dare_wearables.aggregation.gait_support import SUPPORT_SUFFIXES, SUPPORT_RULE_COLUMN
+from dare_wearables.aggregation.sleep_selection import add_prioritized_sleep
 
 
 MIN_VALID_OBSERVATIONS = 3
@@ -84,4 +85,4 @@ def apply_minimum_observations(frame: pd.DataFrame) -> pd.DataFrame:
                        "activity_n_valid_days")
     # Circadian's three-day requirement is enforced upstream. Its exported
     # cosinor_days is a duration (minutes / 1440), not a valid-day count.
-    return out
+    return add_prioritized_sleep(out, min_valid_nights=MIN_VALID_OBSERVATIONS)

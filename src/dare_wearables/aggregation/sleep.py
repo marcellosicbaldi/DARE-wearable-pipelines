@@ -43,6 +43,7 @@ DURATION_MIN_COLUMNS = {
     "WASO": "waso_min",
     "longest_bout": "longest_sleep_bout_min",
     "max_wake_gap": "longest_wake_bout_min",
+    "spt_dur": "spt_duration_min",
 }
 NUMERIC_SLEEP_COLUMNS = {
     "sleep_efficiency": "sleep_efficiency",
@@ -164,6 +165,19 @@ def _aggregate_sol_minutes(sleep_rows: pd.DataFrame, method: AggregationMethod) 
     guider_start = _parse_datetime_series(sleep_rows["guider_start"])
     sol_min = (spt_start - guider_start).dt.total_seconds() / 60.0
     return _aggregate_numeric(sol_min, method)
+
+
+def _aggregate_spt_duration_minutes(sleep_rows: pd.DataFrame, method: AggregationMethod) -> float:
+    """Aggregate elapsed nightly SPT duration, never differences of mean clocks."""
+    if {"spt_start", "spt_end"}.issubset(sleep_rows):
+        start = _parse_datetime_series(sleep_rows["spt_start"])
+        end = _parse_datetime_series(sleep_rows["spt_end"])
+        minutes = (end - start).dt.total_seconds() / 60.0
+    elif "spt_dur" in sleep_rows:
+        minutes = pd.to_timedelta(sleep_rows["spt_dur"], errors="coerce").dt.total_seconds() / 60.0
+    else:
+        return np.nan
+    return _aggregate_numeric(minutes.where(minutes.gt(0) & np.isfinite(minutes)), method)
 
 
 def _sleep_columns_for_guider(guider_source: str) -> list[str]:
@@ -352,6 +366,9 @@ def _add_sleep_values(
             else np.nan
         )
     for source_column, output_name in DURATION_MIN_COLUMNS.items():
+        if source_column == "spt_dur":
+            row[f"{prefix}_{output_name}"] = _aggregate_spt_duration_minutes(source_rows, method)
+            continue
         row[f"{prefix}_{output_name}"] = (
             _aggregate_timedelta_minutes(source_rows[source_column], method)
             if source_column in source_rows.columns

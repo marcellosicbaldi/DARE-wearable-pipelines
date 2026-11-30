@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add participant-level sleep columns with diary-first, HDCZA-second selection
+  after exclusions and the three-night minimum. Retain the guider-specific
+  metrics and export the selected source/count. Add SPT duration in minutes,
+  calculated nightly from complete timestamps before mean/median aggregation.
 - Add metric-specific GP gait quality support: at least 10 usable bouts/day
   for averages and 20 for P90/CV, on wear-valid completed days, with at least
   three supported days per metric. Reproduce physiological exclusions from
