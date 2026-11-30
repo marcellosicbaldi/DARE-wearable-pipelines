@@ -37,12 +37,27 @@ from dare_wearables.aggregation.sleep import (
     _add_sleep_values,
     _add_circadian_values,
     _discover_sleep_dirs,
-    aggregate_subject_sleep,
+    WearWindow,
+    assess_sleep_wear,
+    assess_subject_sleep_wear,
 )
 
 DEFAULT_SILVER_ROOT = Path("~/dare-data/silver").expanduser()
 DEFAULT_VISIT = "T0"
 DEFAULT_SLEEP_SUBDIR = Path("Empatica") / "sleep_circadian"
+DEFAULT_MIN_WEAR_FRACTION = 0.85
+DEFAULT_WEAR_WINDOW: WearWindow = "guider"
+
+
+def aggregate_subject_sleep(
+    subject: str, visit: str, sleep_dir: Path, *, method: AggregationMethod,
+    min_wear_fraction: float | None = DEFAULT_MIN_WEAR_FRACTION,
+    wear_window: WearWindow = DEFAULT_WEAR_WINDOW,
+) -> dict[str, object]:
+    return _shared.aggregate_subject_sleep(
+        subject, visit, sleep_dir, method=method,
+        min_wear_fraction=min_wear_fraction, wear_window=wear_window,
+    )
 
 
 def aggregate_sleep(
@@ -51,12 +66,16 @@ def aggregate_sleep(
     visit: str = DEFAULT_VISIT,
     sleep_subdir: str | Path = DEFAULT_SLEEP_SUBDIR,
     method: AggregationMethod = "mean",
+    min_wear_fraction: float | None = DEFAULT_MIN_WEAR_FRACTION,
+    wear_window: WearWindow = DEFAULT_WEAR_WINDOW,
 ) -> pd.DataFrame:
     return _shared.aggregate_sleep(
         silver_root=silver_root,
         visit=visit,
         sleep_subdir=sleep_subdir,
         method=method,
+        min_wear_fraction=min_wear_fraction,
+        wear_window=wear_window,
     )
 
 
@@ -66,12 +85,16 @@ def write_sleep_exports(
     visit: str = DEFAULT_VISIT,
     output_dir: str | Path | None = None,
     sleep_subdir: str | Path = DEFAULT_SLEEP_SUBDIR,
+    min_wear_fraction: float | None = DEFAULT_MIN_WEAR_FRACTION,
+    wear_window: WearWindow = DEFAULT_WEAR_WINDOW,
 ) -> tuple[Path, Path, pd.DataFrame, pd.DataFrame]:
     return _shared.write_sleep_exports(
         silver_root=silver_root,
         visit=visit,
         output_dir=output_dir,
         sleep_subdir=sleep_subdir,
+        min_wear_fraction=min_wear_fraction,
+        wear_window=wear_window,
     )
 
 
@@ -97,6 +120,10 @@ def build_parser() -> argparse.ArgumentParser:
         default=str(DEFAULT_SLEEP_SUBDIR),
         help="Path under each subject/visit folder containing sleep/circadian outputs.",
     )
+    parser.add_argument("--min-wear-fraction", type=float, default=DEFAULT_MIN_WEAR_FRACTION,
+                        help="Minimum estimated wrist wear within each sleep window. Defaults to 0.85.")
+    parser.add_argument("--wear-window", choices=("guider", "spt"), default=DEFAULT_WEAR_WINDOW,
+                        help="Coverage denominator; guider avoids passing a truncated SPT. Defaults to guider.")
     return parser
 
 
@@ -107,6 +134,8 @@ def main() -> None:
         visit=args.visit,
         output_dir=args.output_dir,
         sleep_subdir=args.sleep_subdir,
+        min_wear_fraction=args.min_wear_fraction,
+        wear_window=args.wear_window,
     )
     print(f"Wrote mean sleep aggregation: {mean_path} ({len(mean_df)} subjects)")
     print(f"Wrote median sleep aggregation: {median_path} ({len(median_df)} subjects)")

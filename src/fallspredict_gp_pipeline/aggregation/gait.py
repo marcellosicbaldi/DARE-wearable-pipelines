@@ -8,6 +8,8 @@ import pandas as pd
 
 
 from dare_wearables.aggregation import gait as _shared
+from dare_wearables.aggregation.gait_support import GaitQualityRule
+from dare_wearables.aggregation.redcap import DEFAULT_REDCAP_CSV
 from dare_wearables.aggregation.gait import (
     ADMIN_COLUMNS,
     EXPLICIT_AMOUNT_FEATURES,
@@ -22,6 +24,7 @@ DEFAULT_VISIT = "T0"
 DEFAULT_SENSOR = "McRoberts"
 DEFAULT_GAIT_SUBDIR = "gait"
 DEFAULT_MIN_VALID_HOURS = 16.0
+DEFAULT_QUALITY_RULE = GaitQualityRule()
 
 
 def aggregate_gait(
@@ -31,6 +34,8 @@ def aggregate_gait(
     sensor: str = DEFAULT_SENSOR,
     gait_subdir: str = DEFAULT_GAIT_SUBDIR,
     min_valid_hours: float = DEFAULT_MIN_VALID_HOURS,
+    quality_rule: GaitQualityRule | None = DEFAULT_QUALITY_RULE,
+    redcap_csv: str | Path = DEFAULT_REDCAP_CSV,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     return _shared.aggregate_gait(
         silver_root=silver_root,
@@ -39,6 +44,8 @@ def aggregate_gait(
         gait_subdir=gait_subdir,
         min_valid_hours=min_valid_hours,
         allow_legacy_hours=True,
+        quality_rule=quality_rule,
+        redcap_csv=redcap_csv,
     )
 
 
@@ -50,6 +57,8 @@ def write_gait_exports(
     sensor: str = DEFAULT_SENSOR,
     gait_subdir: str = DEFAULT_GAIT_SUBDIR,
     min_valid_hours: float = DEFAULT_MIN_VALID_HOURS,
+    quality_rule: GaitQualityRule | None = DEFAULT_QUALITY_RULE,
+    redcap_csv: str | Path = DEFAULT_REDCAP_CSV,
 ) -> tuple[Path, pd.DataFrame]:
     return _shared.write_gait_exports(
         silver_root=silver_root,
@@ -59,6 +68,8 @@ def write_gait_exports(
         gait_subdir=gait_subdir,
         min_valid_hours=min_valid_hours,
         allow_legacy_hours=True,
+        quality_rule=quality_rule,
+        redcap_csv=redcap_csv,
     )
 
 
@@ -108,8 +119,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--min-valid-hours",
         type=float,
         default=DEFAULT_MIN_VALID_HOURS,
-        help="Minimum valid hours required for amount-feature daily averages. Defaults to 16.",
+        help="Days must exceed this wear-hours threshold for amount and supported quality. Defaults to 16.",
     )
+    parser.add_argument("--redcap-csv", default=str(DEFAULT_REDCAP_CSV),
+                        help="Clinical metadata used to reproduce per-bout cohort/height plausibility masks.")
+    parser.add_argument("--min-quality-bouts-mean", type=int, default=10)
+    parser.add_argument("--min-quality-bouts-p90", type=int, default=20)
+    parser.add_argument("--min-quality-bouts-cv", type=int, default=20)
+    parser.add_argument("--min-quality-days", type=int, default=3)
     return parser
 
 
@@ -121,6 +138,9 @@ def main() -> None:
         output_dir=args.output_dir,
         sensor=args.sensor,
         min_valid_hours=args.min_valid_hours,
+        redcap_csv=args.redcap_csv,
+        quality_rule=GaitQualityRule(args.min_quality_bouts_mean, args.min_quality_bouts_p90,
+                                    args.min_quality_bouts_cv, args.min_quality_days),
     )
     print(f"Wrote gait aggregation: {output_path} ({len(subject_df)} subjects)")
 

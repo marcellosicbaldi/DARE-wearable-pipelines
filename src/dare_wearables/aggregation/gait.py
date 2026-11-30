@@ -6,6 +6,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .gait_support import GaitQualityRule, assess_daily_support, summarize_quality_support
+
 
 DEFAULT_VISIT = "T0"
 DEFAULT_SENSOR = "McRoberts"
@@ -129,6 +131,8 @@ def aggregate_gait(
     gait_subdir: str = DEFAULT_GAIT_SUBDIR,
     min_valid_hours: float = DEFAULT_MIN_VALID_HOURS,
     allow_legacy_hours: bool = False,
+    quality_rule: GaitQualityRule | None = None,
+    redcap_csv: str | Path | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     gait = _load_gait_day_aggregation(
         silver_root,
@@ -138,6 +142,7 @@ def aggregate_gait(
         allow_legacy_hours=allow_legacy_hours,
     )
     if gait.empty:
+        gait.attrs["quality_support_qc"] = pd.DataFrame()
         return pd.DataFrame(columns=["subject", "visit"]), gait
 
     if not allow_legacy_hours:
@@ -162,7 +167,39 @@ def aggregate_gait(
     else:
         daily_amount = gait[group_cols].drop_duplicates().sort_values(group_cols).reset_index(drop=True)
 
-    if quality_features:
+    audit = pd.DataFrame()
+    if quality_features and quality_rule is not None:
+        if "processing_status" not in gait or gait.processing_status.isna().any():
+            raise ValueError("Gait quality support requires explicit daily processing_status.")
+        if redcap_csv is None:
+            raise ValueError("Gait quality support requires redcap_csv for cohort and body height.")
+        from dare_wearables.lower_back.gait.functions import get_cohort, get_participant_height
+
+        metadata = pd.read_csv(Path(redcap_csv).expanduser(), dtype={"patient_id": "string"}, low_memory=False)
+        metadata = metadata.rename(columns={"obs_pt_height": "Height"})
+        audits = []
+        for subject, path in _discover_day_aggregation_files(
+            Path(silver_root).expanduser(), visit=visit, sensor=sensor, gait_subdir=gait_subdir,
+        ):
+            subject_days = gait.loc[gait.subject.eq(subject)]
+            if subject_days.empty:
+                continue
+            bouts_path = path.with_name(f"{subject}_per_wb.csv")
+            if not bouts_path.is_file():
+                raise ValueError(f"{bouts_path}: missing per-bout support evidence; refresh gait processing.")
+            try:
+                part = assess_daily_support(
+                    pd.read_csv(bouts_path), subject_days, quality_features,
+                    cohort=get_cohort(metadata, subject), height_m=get_participant_height(metadata, subject),
+                    rule=quality_rule,
+                )
+            except ValueError as exc:
+                raise ValueError(f"{bouts_path}: {exc}") from exc
+            part["subject"], part["visit"] = subject, visit
+            audits.append(part)
+        audit = pd.concat(audits, ignore_index=True)
+        quality_avg = summarize_quality_support(audit, quality_rule)
+    elif quality_features:
         quality_avg = gait.groupby(group_cols, sort=True)[quality_features].mean().reset_index()
     else:
         quality_avg = gait[group_cols].drop_duplicates().sort_values(group_cols).reset_index(drop=True)
@@ -180,6 +217,7 @@ def aggregate_gait(
     )
     subject_level = day_qc.merge(subject_level, on=group_cols, how="left")
     subject_level = subject_level.sort_values(group_cols).reset_index(drop=True)
+    gait.attrs["quality_support_qc"] = audit
     return _prefix_gait_columns(subject_level), gait
 
 
@@ -192,21 +230,27 @@ def write_gait_exports(
     gait_subdir: str = DEFAULT_GAIT_SUBDIR,
     min_valid_hours: float = DEFAULT_MIN_VALID_HOURS,
     allow_legacy_hours: bool = False,
+    quality_rule: GaitQualityRule | None = None,
+    redcap_csv: str | Path | None = None,
 ) -> tuple[Path, pd.DataFrame]:
     silver_root = Path(silver_root).expanduser()
     output_dir = Path(output_dir).expanduser() if output_dir is not None else silver_root / "aggregation"
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    subject_df, _ = aggregate_gait(
+    subject_df, daily = aggregate_gait(
         silver_root,
         visit=visit,
         sensor=sensor,
         gait_subdir=gait_subdir,
         min_valid_hours=min_valid_hours,
         allow_legacy_hours=allow_legacy_hours,
+        quality_rule=quality_rule,
+        redcap_csv=redcap_csv,
     )
     output_path = output_dir / f"gait_{visit}_mean.csv"
     subject_df.to_csv(output_path, index=False)
+    if quality_rule is not None:
+        daily.attrs["quality_support_qc"].to_csv(output_dir / f"gait_{visit}_quality_qc.csv", index=False)
     return output_path, subject_df
 
 

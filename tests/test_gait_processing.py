@@ -101,7 +101,8 @@ class GaitProcessingTests(unittest.TestCase):
                               'wb_all__count': [2, 0], 'wb_all__cadence_spm__avg': [100, np.nan],
                               'unprocessed_wear_seconds': [0, 0]}).to_csv(path/'900001_day_aggregation.csv', index=False)
                 aggregate = importlib.import_module(pkg + '.aggregation.gait').aggregate_gait
-                summary, _ = aggregate(tmp)
+                kwargs = {"quality_rule": None} if pkg == 'fallspredict_gp_pipeline' else {}
+                summary, _ = aggregate(tmp, **kwargs)
                 self.assertEqual(summary.gait_step_count.iloc[0], 50)
                 self.assertEqual(summary.gait_wb_all__count.iloc[0], 1)
                 self.assertEqual(summary.gait_wb_all__cadence_spm__avg.iloc[0], 100)

@@ -11,7 +11,7 @@ from .gait import aggregate_gait
 from .heart_rate import DEFAULT_RECRUITMENT_TRACKER, aggregate_heart_rate
 from .hrv import aggregate_discarded_percent, aggregate_hrv_windows, load_and_filter_hrv
 from .sleep import AGGREGATION_METHODS, DEFAULT_SILVER_ROOT, DEFAULT_VISIT, aggregate_sleep
-from .redcap import aggregate_redcap, merge_redcap_with_sensors
+from .redcap import DEFAULT_REDCAP_CSV, aggregate_redcap, merge_redcap_with_sensors
 from fallspredict_gp_pipeline.redcap.fratup import DEFAULT_FRATUP_DIR, add_fratup_arguments
 
 
@@ -27,6 +27,7 @@ def _build_non_sleep_domain_frames(
     *,
     visit: str,
     recruitment_tracker_path: str | Path | None,
+    redcap_csv: str | Path | None = None,
 ) -> list[pd.DataFrame]:
     _, hrv_filtered_df, _, hrv_discarded_df = load_and_filter_hrv(silver_root, visit=visit)
     hrv_df = aggregate_hrv_windows(hrv_filtered_df, visit=visit)
@@ -36,7 +37,8 @@ def _build_non_sleep_domain_frames(
         recruitment_tracker_path=recruitment_tracker_path,
         visit=visit,
     )
-    gait_df, _ = aggregate_gait(silver_root, visit=visit)
+    gait_df, _ = aggregate_gait(silver_root, visit=visit,
+                              redcap_csv=redcap_csv if redcap_csv is not None else DEFAULT_REDCAP_CSV)
     activity_df = aggregate_activity_intensity(silver_root, visit=visit)
 
     return [
@@ -67,6 +69,7 @@ def aggregate_all(
         silver_root,
         visit=visit,
         recruitment_tracker_path=recruitment_tracker_path,
+        redcap_csv=redcap_csv,
     )
     sensors = _outer_merge_domain_frames([sleep_df, *domain_frames])
     return merge_redcap_with_sensors(clinical_df, sensors, visit=visit) if clinical_df is not None else sensors
@@ -96,6 +99,7 @@ def write_all_exports(
         silver_root,
         visit=visit,
         recruitment_tracker_path=recruitment_tracker_path,
+        redcap_csv=redcap_csv,
     )
 
     outputs: dict[str, tuple[Path, pd.DataFrame]] = {}

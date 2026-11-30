@@ -10,10 +10,11 @@ from __future__ import annotations
 import pandas as pd
 
 from dare_wearables.redcap.schema import NON_SENSOR_COLUMNS
+from dare_wearables.aggregation.gait_support import SUPPORT_SUFFIXES, SUPPORT_RULE_COLUMN
 
 
 MIN_VALID_OBSERVATIONS = 3
-GAIT_QC_COLUMNS = frozenset({"gait_n_days", "gait_n_valid_days", "gait_mean_valid_hours"})
+GAIT_QC_COLUMNS = frozenset({"gait_n_days", "gait_n_valid_days", "gait_mean_valid_hours", SUPPORT_RULE_COLUMN})
 HR_COUNT_COLUMNS = {
     "median_hr_day": "hr_n_valid_days",
     "median_hr_night": "hr_n_valid_nights",
@@ -47,8 +48,23 @@ def _mask_measurements(out: pd.DataFrame, columns: list[str], count_column: str)
 def apply_minimum_observations(frame: pd.DataFrame) -> pd.DataFrame:
     """Keep QC counts and rows; mask only measurements for the failing domain."""
     out = frame.copy()
-    _mask_measurements(out, [c for c in out if c.startswith("gait_") and c not in GAIT_QC_COLUMNS],
+    gait_measurements = [c for c in out if c.startswith("gait_") and c not in GAIT_QC_COLUMNS
+                         and not c.endswith(SUPPORT_SUFFIXES)]
+    _mask_measurements(out, gait_measurements,
                        "gait_n_valid_days")
+    for metric in gait_measurements:
+        count = metric + "__n_valid_days"
+        scope = out[SUPPORT_RULE_COLUMN].notna() if SUPPORT_RULE_COLUMN in out else pd.Series(True, index=out.index)
+        if (SUPPORT_RULE_COLUMN in out and metric.startswith("gait_wb_")
+                and metric.endswith(("__avg", "__p90", "__var")) and count not in out
+                and out.loc[scope, metric].notna().any()):
+            raise ValueError(f"Missing metric-specific gait support count: {count}; refresh gait aggregation.")
+        if count in out:
+            # Cohort alignment adds absent BO support columns to historical RA
+            # rows.  Those rows retain their own policy, including on reruns.
+            supported = out.loc[scope].copy()
+            _mask_measurements(supported, [metric], count)
+            out.loc[scope, metric] = supported[metric]
     for prefix in ("sleep_diary", "hdcza", "lower_back"):
         count = f"{prefix}_n_valid_nights"
         _mask_measurements(out, [c for c in out if c.startswith(f"{prefix}_") and c != count], count)

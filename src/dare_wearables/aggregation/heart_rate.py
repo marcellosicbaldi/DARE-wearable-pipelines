@@ -157,6 +157,29 @@ def _filtered_hr_median(values: pd.Series) -> float:
     return float(filtered.median())
 
 
+def _daytime_period_status(
+    previous_spt_start: pd.Timestamp,
+    previous_spt_end: pd.Timestamp,
+    spt_start: pd.Timestamp,
+) -> str:
+    """Require successive local noon-to-noon nights and a sub-24-hour gap.
+
+    Selected night IDs are renumbered after selection, so adjacent IDs do not
+    establish consecutive nights. Compare local dates rather than elapsed
+    24-hour offsets so midnight and daylight-saving transitions keep the same
+    night assignment.
+    """
+    if spt_start <= previous_spt_end:
+        return "nonpositive_interval"
+    previous_night = (previous_spt_start.tz_localize(None) - pd.Timedelta(hours=12)).date()
+    current_night = (spt_start.tz_localize(None) - pd.Timedelta(hours=12)).date()
+    if (current_night - previous_night).days != 1:
+        return "nonconsecutive_nights"
+    if spt_start - previous_spt_end >= pd.Timedelta(hours=24):
+        return "interval_at_least_24h"
+    return "eligible"
+
+
 def aggregate_participant_heart_rate(
     subject: str,
     visit: str,
@@ -185,12 +208,18 @@ def aggregate_participant_heart_rate(
         if i == 0:
             day_start = pd.NaT
             day_end = pd.NaT
+            day_period_status = "no_previous_night"
             median_hr_day = np.nan
         else:
             day_start = sleep_windows.loc[i - 1, "spt_end"]
             day_end = spt_start
-            day_mask = (hr_df.index > day_start) & (hr_df.index < day_end)
-            median_hr_day = _filtered_hr_median(hr_df.loc[day_mask, "hr"])
+            day_period_status = _daytime_period_status(
+                sleep_windows.loc[i - 1, "spt_start"], day_start, day_end,
+            )
+            median_hr_day = np.nan
+            if day_period_status == "eligible":
+                day_mask = (hr_df.index > day_start) & (hr_df.index < day_end)
+                median_hr_day = _filtered_hr_median(hr_df.loc[day_mask, "hr"])
 
         if pd.notna(median_hr_day) and median_hr_day > 0 and pd.notna(median_hr_night):
             hr_dip_pct = ((median_hr_day - median_hr_night) / median_hr_day) * 100
@@ -204,6 +233,7 @@ def aggregate_participant_heart_rate(
                 "night_id": row["night_id"],
                 "day_start": day_start,
                 "day_end": day_end,
+                "day_period_status": day_period_status,
                 "spt_start": spt_start,
                 "spt_end": spt_end,
                 "median_hr_day": median_hr_day,

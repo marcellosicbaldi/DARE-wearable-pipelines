@@ -170,7 +170,8 @@ It replaces the previous gait-only `== 0` mask.
 
 | Measurements | Required coverage count |
 | --- | --- |
-| Wearable gait amount and quality | `gait_n_valid_days` |
+| Wearable gait amount and historical quality | `gait_n_valid_days` |
+| Refreshed GP gait quality | Additionally, `gait_<metric>__n_valid_days` |
 | `sleep_diary_*` sleep measurements | `sleep_diary_n_valid_nights` |
 | `hdcza_*` sleep measurements | `hdcza_n_valid_nights` |
 | `lower_back_*` sleep measurements | `lower_back_n_valid_nights` |
@@ -186,10 +187,33 @@ Circadian processing already requires at least 3 valid days upstream. Its
 and is not used as a substitute for one. The sleep guider counts do not gate
 circadian measures or a different guider's sleep measures.
 
+Refreshed GP gait quality uses at least 10 usable bouts/day for averages and
+20 for P90/CV, on completed days with `>16 h` estimated wear, before its
+metric-specific three-day minimum. These are provisional study criteria, not
+validated Mobilise-D thresholds. The support counts and
+`gait_quality_support_rule` marker are retained as QC even when measurements
+are masked. Missing counts on a marked, populated GP metric require refreshed
+aggregation. Cohort alignment does not apply the new rule to historical
+Ravenna rows. See [gait support details](aggregation_thresholds_and_nonwear.md#gp-gait-quality-support).
+
+For GP/Empatica, refreshed sleep aggregates now count only nights with at least
+85% estimated wrist wear within the original guider window. The filter runs
+before mean/median calculation and before the three-night minimum. Saved
+nonwear intervals and recording bounds supply the coverage evidence; both
+guider and derived-SPT coverage are retained in the nightly QC export. Ravenna
+keeps its existing nightly eligibility policy. See
+[sleep coverage details](aggregation_thresholds_and_nonwear.md#sleep).
+
 The HR aggregation now counts nonmissing estimates after its existing filtering,
 once per `night_id`. The daytime count refers to available daytime periods
-between successive sleep windows; the first night has no preceding daytime
-estimate. The dip count requires an available paired day/night estimate.
+between sleep windows on consecutive local noon-to-noon night dates, with a
+strictly positive interval shorter than 24 hours. Selected night IDs are
+renumbered and do not establish adjacency. Missing nights, multiple windows
+within one night, overlapping windows and intervals of 24 hours or longer
+cannot contribute daytime HR or dip. The first night has no preceding daytime
+estimate. Rejected candidate intervals remain in the returned nightly audit
+with `day_period_status`; nocturnal HR is computed independently. The dip count
+requires an available paired day/night estimate.
 No new daily wear-hour or within-night duration threshold is introduced for HR.
 
 The HRV aggregation now counts distinct nights with at least one retained
@@ -206,10 +230,11 @@ flags and clinical variables are preserved. In particular, the clinic-measured
 **`gait_speed` in the clinical data is not a wearable feature** and is not masked.
 The existing manual visual exclusions still apply separately.
 
-This is a participant-level coverage rule; it does not change gait's
-`valid_hours > 16` definition, recompute its quality averages, or remove
-individual walking bouts. There are no new exclusion flag columns: coverage
-counts record the reason for these masks.
+Final assembly applies participant-level masks to the selected sensor exports;
+it does not reconstruct bout support from those participant-level tables.
+Refresh GP gait aggregation first to calculate the supported quality averages.
+The existing `valid_hours > 16` definition is retained. Metric-specific support
+counts and the daily audit record the reasons for the new quality exclusions.
 
 Missing counts are not converted to zero. If measurements are populated but
 their required count is missing or unreadable, assembly stops with an explicit

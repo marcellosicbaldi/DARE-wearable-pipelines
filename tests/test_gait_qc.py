@@ -32,7 +32,7 @@ class GaitQcTests(unittest.TestCase):
         legacy = self.write_days("0001", [24., 20., 19., 16.])
         modern = self.write_days("0002", [24., 24., 24., 24.], [0., 420., 480., 600.])
         before = {p: p.read_bytes() for p in (legacy, modern)}
-        subjects, days = aggregate_bologna(self.root)
+        subjects, days = aggregate_bologna(self.root, quality_rule=None)
         rows = subjects.set_index("subject")
         self.assertEqual(rows.loc["0001", "gait_n_valid_days"], 3)
         self.assertEqual(rows.loc["0002", "gait_n_valid_days"], 2)
@@ -50,7 +50,7 @@ class GaitQcTests(unittest.TestCase):
 
     def test_legacy_only_bologna_files_are_supported(self):
         self.write_days("0001", [24., 20., 18.])
-        subjects, _ = aggregate_bologna(self.root)
+        subjects, _ = aggregate_bologna(self.root, quality_rule=None)
         self.assertEqual(subjects.iloc[0].gait_n_valid_days, 3)
 
     def test_both_cohorts_reject_missing_values_in_existing_qc_columns(self):
@@ -72,7 +72,8 @@ class GaitQcTests(unittest.TestCase):
         self.write_days("0001", [24., 24.], [1440., 600.])
         for aggregate in (aggregate_bologna, aggregate_ravenna):
             with self.subTest(aggregate=aggregate.__module__):
-                subjects, _ = aggregate(self.root)
+                kwargs = {"quality_rule": None} if aggregate is aggregate_bologna else {}
+                subjects, _ = aggregate(self.root, **kwargs)
                 self.assertEqual(subjects.iloc[0].gait_n_valid_days, 0)
 
 

@@ -13,6 +13,7 @@ DEFAULT_VISIT = "T0"
 
 AGGREGATION_METHODS = ("mean", "median")
 AggregationMethod = Literal["mean", "median"]
+WearWindow = Literal["guider", "spt"]
 
 GUIDER_ORDER = ("sleep_diary", "HDCZA", "lower_back_tib")
 GUIDER_COLUMN_PREFIX = {
@@ -202,6 +203,120 @@ def _valid_sleep_rows(sleep_df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def _validate_wear_rule(min_wear_fraction: float | None, wear_window: WearWindow) -> None:
+    if wear_window not in {"guider", "spt"}:
+        raise ValueError("wear_window must be 'guider' or 'spt'.")
+    if min_wear_fraction is not None and (
+        not np.isfinite(min_wear_fraction) or not 0 <= min_wear_fraction <= 1
+    ):
+        raise ValueError("min_wear_fraction must be between 0 and 1, or None.")
+
+
+def assess_sleep_wear(
+    sleep_df: pd.DataFrame,
+    nonwear_df: pd.DataFrame,
+    *,
+    recording_start: pd.Timestamp,
+    recording_end: pd.Timestamp,
+    min_wear_fraction: float = 0.85,
+    wear_window: WearWindow = "guider",
+) -> pd.DataFrame:
+    """Assess candidate nights using observed coverage minus unioned nonwear.
+
+    Report both denominators. Guider coverage avoids retaining a short SPT
+    fragment after nonwear has removed most of the intended sleep window.
+    Time outside the saved recording span supplies no wear evidence.
+    """
+    _validate_wear_rule(min_wear_fraction, wear_window)
+    required = {"guider_start", "guider_end", "spt_start", "spt_end"}
+    if missing := required.difference(sleep_df):
+        raise ValueError(f"Sleep wear QC requires columns: {sorted(missing)}")
+    if not {"start", "end"}.issubset(nonwear_df):
+        raise ValueError("Sleep wear QC requires nonwear start/end columns; unknown nonwear is not zero.")
+    recording_start, recording_end = pd.Timestamp(recording_start), pd.Timestamp(recording_end)
+    if pd.isna(recording_start) or pd.isna(recording_end) or recording_end <= recording_start:
+        raise ValueError("Sleep wear QC requires a valid recording start/end span.")
+
+    intervals = []
+    for row in nonwear_df.itertuples(index=False):
+        start, end = pd.Timestamp(row.start), pd.Timestamp(row.end)
+        if pd.isna(start) or pd.isna(end) or end <= start:
+            raise ValueError("Sleep wear QC found an invalid nonwear interval.")
+        intervals.append((start, end))
+    merged = []
+    for start, end in sorted(intervals):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+
+    out = sleep_df.copy()
+    for window in ("guider", "spt"):
+        fractions, nonwear_minutes, unobserved_minutes = [], [], []
+        for row in out.itertuples(index=False):
+            start = pd.to_datetime(getattr(row, f"{window}_start"), errors="coerce")
+            end = pd.to_datetime(getattr(row, f"{window}_end"), errors="coerce")
+            if pd.isna(start) or pd.isna(end) or end <= start:
+                fractions.append(np.nan)
+                nonwear_minutes.append(np.nan)
+                unobserved_minutes.append(np.nan)
+                continue
+            duration_s = (end - start).total_seconds()
+            observed_start, observed_end = max(start, recording_start), min(end, recording_end)
+            observed_s = max(0.0, (observed_end - observed_start).total_seconds())
+            nonwear_s = sum(
+                max(0.0, (min(nw_end, observed_end) - max(nw_start, observed_start)).total_seconds())
+                for nw_start, nw_end in merged
+            ) if observed_s else 0.0
+            fractions.append(max(0.0, min(1.0, (observed_s - nonwear_s) / duration_s)))
+            nonwear_minutes.append(nonwear_s / 60.0)
+            unobserved_minutes.append((duration_s - observed_s) / 60.0)
+        out[f"{window}_wear_fraction"] = fractions
+        out[f"{window}_nonwear_minutes"] = nonwear_minutes
+        out[f"{window}_unobserved_minutes"] = unobserved_minutes
+    fraction = out[f"{wear_window}_wear_fraction"]
+    # Both valid bounds are necessary even when only one window supplies the denominator.
+    valid_bounds = out[["guider_wear_fraction", "spt_wear_fraction"]].notna().all(axis=1)
+    out["sleep_wear_valid"] = valid_bounds & fraction.ge(min_wear_fraction)
+    out["sleep_wear_exclusion_reason"] = np.where(
+        ~valid_bounds, "invalid_window_bounds",
+        np.where(out["sleep_wear_valid"], "", "insufficient_wear"),
+    )
+    out["sleep_wear_window"] = wear_window
+    out["sleep_min_wear_fraction"] = min_wear_fraction
+    return out
+
+
+def assess_subject_sleep_wear(
+    sleep_dir: Path, *, min_wear_fraction: float = 0.85, wear_window: WearWindow = "guider",
+) -> pd.DataFrame:
+    """Load saved coverage evidence explicitly; missing files cannot pass QC."""
+    sleep_dir = Path(sleep_dir)
+    candidates = _valid_sleep_rows(_read_csv_if_exists(sleep_dir / "sleep_output_all_guiders.csv"))
+    if candidates.empty:
+        return candidates
+    nonwear_path = sleep_dir / "sleep_nonwear_windows.csv"
+    info_path = sleep_dir / "recording_info.csv"
+    for path in (nonwear_path, info_path):
+        if not path.is_file():
+            raise FileNotFoundError(f"Sleep wear QC requires {path}; refresh the saved sleep inputs.")
+    info = pd.read_csv(info_path)
+    if len(info) != 1 or not {"start_time", "end_time"}.issubset(info):
+        raise ValueError(f"{info_path}: sleep wear QC requires one recording start/end row.")
+    recording_end = pd.Timestamp(info.iloc[0]["end_time"])
+    # The final sample supplies support through one sampling period after its timestamp.
+    if "accel_freq_hz" in info:
+        frequency = pd.to_numeric(info.iloc[0]["accel_freq_hz"], errors="coerce")
+        if not np.isfinite(frequency) or frequency <= 0:
+            raise ValueError(f"{info_path}: invalid accel_freq_hz for recording coverage.")
+        recording_end += pd.Timedelta(seconds=1 / frequency)
+    return assess_sleep_wear(
+        candidates, pd.read_csv(nonwear_path),
+        recording_start=pd.Timestamp(info.iloc[0]["start_time"]), recording_end=recording_end,
+        min_wear_fraction=min_wear_fraction, wear_window=wear_window,
+    )
+
+
 def _add_empty_sleep_values(row: dict[str, object], guider_source: str) -> None:
     prefix = GUIDER_COLUMN_PREFIX[guider_source]
     row[f"{prefix}_n_valid_nights"] = 0
@@ -280,9 +395,19 @@ def aggregate_subject_sleep(
     sleep_dir: Path,
     *,
     method: AggregationMethod,
+    min_wear_fraction: float | None = None,
+    wear_window: WearWindow = "guider",
 ) -> dict[str, object]:
+    _validate_wear_rule(min_wear_fraction, wear_window)
     row: dict[str, object] = {"subject": str(subject), "visit": str(visit)}
-    sleep_df = _valid_sleep_rows(_read_csv_if_exists(sleep_dir / "sleep_output_all_guiders.csv"))
+    if min_wear_fraction is None:
+        sleep_df = _valid_sleep_rows(_read_csv_if_exists(sleep_dir / "sleep_output_all_guiders.csv"))
+    else:
+        sleep_df = assess_subject_sleep_wear(
+            sleep_dir, min_wear_fraction=min_wear_fraction, wear_window=wear_window,
+        )
+        if not sleep_df.empty:
+            sleep_df = sleep_df.loc[sleep_df["sleep_wear_valid"]]
     circadian_df = _read_csv_if_exists(sleep_dir / "circadian_metrics.csv")
 
     for guider_source in GUIDER_ORDER:
@@ -300,14 +425,20 @@ def aggregate_sleep(
     visit: str = DEFAULT_VISIT,
     sleep_subdir: str | Path,
     method: AggregationMethod = "mean",
+    min_wear_fraction: float | None = None,
+    wear_window: WearWindow = "guider",
 ) -> pd.DataFrame:
+    _validate_wear_rule(min_wear_fraction, wear_window)
     silver_root = Path(silver_root).expanduser()
     sleep_subdir = Path(sleep_subdir)
     if method not in AGGREGATION_METHODS:
         raise ValueError(f"method must be one of {AGGREGATION_METHODS}; got {method!r}")
 
     rows = [
-        aggregate_subject_sleep(subject, visit, sleep_dir, method=method)
+        aggregate_subject_sleep(
+            subject, visit, sleep_dir, method=method,
+            min_wear_fraction=min_wear_fraction, wear_window=wear_window,
+        )
         for subject, sleep_dir in _discover_sleep_dirs(
             silver_root,
             visit=visit,
@@ -323,18 +454,36 @@ def write_sleep_exports(
     visit: str = DEFAULT_VISIT,
     output_dir: str | Path | None = None,
     sleep_subdir: str | Path,
+    min_wear_fraction: float | None = None,
+    wear_window: WearWindow = "guider",
 ) -> tuple[Path, Path, pd.DataFrame, pd.DataFrame]:
     silver_root = Path(silver_root).expanduser()
     output_dir = Path(output_dir).expanduser() if output_dir is not None else silver_root / "aggregation"
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    mean_df = aggregate_sleep(silver_root, visit=visit, sleep_subdir=sleep_subdir, method="mean")
-    median_df = aggregate_sleep(silver_root, visit=visit, sleep_subdir=sleep_subdir, method="median")
+    mean_df = aggregate_sleep(silver_root, visit=visit, sleep_subdir=sleep_subdir, method="mean",
+                              min_wear_fraction=min_wear_fraction, wear_window=wear_window)
+    median_df = aggregate_sleep(silver_root, visit=visit, sleep_subdir=sleep_subdir, method="median",
+                                min_wear_fraction=min_wear_fraction, wear_window=wear_window)
 
     mean_path = output_dir / f"sleep_{visit}_mean.csv"
     median_path = output_dir / f"sleep_{visit}_median.csv"
     mean_df.to_csv(mean_path, index=False)
     median_df.to_csv(median_path, index=False)
+    if min_wear_fraction is not None:
+        audit_frames = []
+        for subject, sleep_dir in _discover_sleep_dirs(
+            silver_root, visit=visit, sleep_subdir=Path(sleep_subdir),
+        ):
+            audit = assess_subject_sleep_wear(
+                sleep_dir, min_wear_fraction=min_wear_fraction, wear_window=wear_window,
+            )
+            if not audit.empty:
+                audit_frames.append(audit.assign(subject=subject, visit=visit))
+        audit = pd.concat(audit_frames, ignore_index=True) if audit_frames else pd.DataFrame(
+            columns=["subject", "visit", "sleep_wear_valid", "sleep_wear_exclusion_reason"],
+        )
+        audit.to_csv(output_dir / f"sleep_{visit}_wear_qc.csv", index=False)
     return mean_path, median_path, mean_df, median_df
 
 

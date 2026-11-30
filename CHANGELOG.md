@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Add metric-specific GP gait quality support: at least 10 usable bouts/day
+  for averages and 20 for P90/CV, on wear-valid completed days, with at least
+  three supported days per metric. Reproduce physiological exclusions from
+  saved bouts and clinical metadata, verify daily estimates, retain support
+  counts, and export a day/metric audit. Document these as provisional study
+  criteria and retain Ravenna's existing policy.
+- Require at least 85% estimated wrist wear in each GP/Empatica sleep guider
+  before aggregating nightly metrics and counts. Export both guider and SPT
+  coverage, account for unobserved recording edges, union overlapping nonwear,
+  and fail explicitly when saved coverage evidence is missing. Retain the
+  Ravenna adapter's existing policy.
+- Restrict daytime HR to consecutive local noon-to-noon sleep nights and
+  strictly positive intervals shorter than 24 hours. Exclude rejected periods
+  from daytime medians and dip counts, retain nocturnal HR independently, and
+  expose the rejection reason in the nightly audit.
+
 ## 0.3.0 — 2026-11-30
 
 - Split HRV processing at isolated off-cadence timestamp boundaries in either

@@ -150,7 +150,12 @@ assert not any(name.split('.')[0] in ('fallspredict_gp_pipeline', 'fallspredict_
             for sensor in ('Empatica', 'GENEActiv'):
                 folder = root/'900001'/'T0'/sensor/'sleep_circadian'
                 folder.mkdir(parents=True)
-                pd.DataFrame({'guider_source': ['HDCZA'], 'spt_found': [True], 'TST': ['0 days 06:00:00']}).to_csv(folder/'sleep_output_all_guiders.csv', index=False)
+                pd.DataFrame({'guider_source': ['HDCZA'], 'spt_found': [True], 'TST': ['0 days 06:00:00'],
+                              'guider_start': ['2024-01-01 22:00:00'], 'guider_end': ['2024-01-02 06:00:00'],
+                              'spt_start': ['2024-01-01 22:00:00'], 'spt_end': ['2024-01-02 06:00:00']}).to_csv(folder/'sleep_output_all_guiders.csv', index=False)
+                pd.DataFrame(columns=['start', 'end']).to_csv(folder/'sleep_nonwear_windows.csv', index=False)
+                pd.DataFrame({'start_time': ['2024-01-01 12:00:00'], 'end_time': ['2024-01-02 12:00:00'],
+                              'accel_freq_hz': [64]}).to_csv(folder/'recording_info.csv', index=False)
             bo = importlib.import_module('fallspredict_gp_pipeline.aggregation.sleep').aggregate_sleep(root)
             ra = importlib.import_module('fallspredict_pipeline.aggregation.sleep').aggregate_sleep(root)
             pd.testing.assert_frame_equal(bo, aggregate_sleep(root, sleep_subdir=Path('Empatica/sleep_circadian')))

@@ -17,8 +17,8 @@ The table below distinguishes those final masks from the daily/window rules.
 
 | Domain | Default minimum data rule | Where the rule is applied | Subject-level aggregation behavior |
 | --- | --- | --- | --- |
-| Gait | A day is valid for amount features when `valid_hours > 16.0`, where `valid_hours = hours - nonwear_time_minutes / 60`. | `gp-aggregate-gait` / `aggregate_gait()`; final mask in `gp-aggregate-cohorts` | Amount features average valid days; quality averages all available gait days. Final analysis masks all wearable gait measurements if fewer than 3 valid days. |
-| Sleep | Eligible rows have a recognized guider and, when supplied, `spt_found = true`. | `gp-aggregate-sleep` / `aggregate_sleep()`; final mask in `gp-aggregate-cohorts` | Mean/median sleep metrics are masked in final analysis when the corresponding guider has fewer than 3 eligible nights. |
+| Gait | Completed days with `valid_hours > 16.0`, where `valid_hours = hours - nonwear_time_minutes / 60`. GP quality additionally needs 10 usable bouts/day for averages or 20 for P90/CV. | `gp-aggregate-gait` / `aggregate_gait()`; final mask in `gp-aggregate-cohorts` | Amount averages valid days. GP quality averages metric-specific supported days and needs at least 3 of its own days. Historical/Ravenna quality retains its existing policy. |
+| Sleep | GP/Empatica requires at least 85% estimated wrist wear within each guider window, a recognized guider and an identified SPT. | `gp-aggregate-sleep` / `aggregate_sleep()`; final mask in `gp-aggregate-cohorts` | Only qualifying nights contribute to mean/median metrics and night counts; final analysis masks a guider below 3 nights. |
 | Physical activity / activity intensity | A day is valid when wear time is at least `18.0` hours. At least `3` valid days are required by default, and at most the first `7` valid days are retained. | Activity-intensity pipeline before `activity_intensity_summary.csv` is written | The aggregation module reads the pipeline summary and applies no additional hour threshold. |
 | Circadian | Same day rule as activity: at least `18.0` wear hours per day, at least `3` valid days by default, at most the first `7` valid days. | Circadian pipeline before `circadian_metrics.csv` is written | The aggregation module appends the first row of `circadian_metrics.csv`; it applies no additional hour threshold. |
 | Cardio - BeliefPPG heart rate | No additional daily hours threshold. Processing splits at gaps in either sensor, keeps common continuous portions of at least `10 min`, and requires at least `5 min` of samples in each stream for inference. | HR processing and aggregation; final cohort mask | Day HR, night HR and dip each require at least 3 nonmissing day, night or paired estimates respectively. |
@@ -87,21 +87,99 @@ threshold rather than substituting sensor height.
 Aggregation then separates features into two groups:
 
 - Amount features: `total_walking_duration_min`, `step_count`, and `wb_*__count` / `wb_*__sum` features. These are averaged only over valid days.
-- Quality and other gait features: averaged over all available gait days, regardless of valid-day status.
+- GP gait quality: use only wear-valid, completed days with enough usable bouts
+  for that particular metric, as described below. The shared historical mode
+  (`quality_rule=None`) and Ravenna adapter retain their existing aggregation.
 
-The gait export also includes QC fields such as `gait_n_days`, `gait_n_valid_days`, and `gait_mean_valid_hours`.
+The gait export includes `gait_n_days`, `gait_n_valid_days`, and `gait_mean_valid_hours`.
+
+#### GP gait quality support
+
+The GP adapter now requires the saved `<subject>_per_wb.csv` and the original
+clinical metadata (`--redcap-csv`) used for physiological exclusions. It
+reconstructs the pinned mobgap 1.0.0 masks using baseline diagnosis and total
+body height, including dependent speed exclusions when cadence or stride
+length is implausible. Reconstructed daily values must match the saved daily
+estimates; a mismatch or missing support evidence raises an error.
+
+| Daily summary | Minimum usable bouts on that day | Minimum supported days |
+| --- | ---: | ---: |
+| Mean speed, cadence, stride length or stride duration | 10 | 3 |
+| Median bout duration (`wb_all__duration_s__avg`) | 10 | 3 |
+| 90th percentiles | 20 | 3 |
+| Between-bout coefficient of variation (`__var`) | 20 | 3 |
+
+These bout thresholds are provisional study support rules, **not validated
+Mobilise-D defaults**. The 20-bout threshold provides a stricter floor for
+distribution summaries; it does not establish their reliability. Use the
+extraction's threshold, resampling and five-day sensitivity tables to assess
+precision and selection effects. Published Mobilise-D evidence supports three
+days as a general compromise and finds greater day requirements for some
+variability measures ([Buekers et al., 2025](https://doi.org/10.1186/s12966-025-01851-3)).
+Its wear-time recommendation concerns waking hours; it is not equivalent to
+this extraction's existing `>16 h` calendar-day wear criterion.
+
+Support is metric-specific, after exclusions, and uses the metric's duration
+category: all bouts, `10 < duration <= 30 s`, `>10 s`, or `>30 s`. Neither total
+daily steps nor a duration-category bout count substitutes for usable speed
+bouts. Stride counts describe assembled strides **inside contributing bouts**;
+they do not assert that every individual stride has a valid metric estimate.
+Many strides within one bout cannot substitute for multiple bouts.
+
+Participant values are equal-weight means of supported **daily summaries**.
+An average of daily P90s is not a pooled-bout P90; an average of daily CVs is
+not a pooled CV. In mobgap, `__var` is sample SD/mean between bout-level values,
+stored as a ratio, not a percentage or stride-to-stride variability. The
+`wb_all__duration_s__avg` daily statistic is a median despite its name.
+See the [versioned mobgap definitions](https://mobgap.readthedocs.io/en/v1.0.0/modules/generated/aggregation/mobgap.aggregation.MobilisedAggregator.html).
+
+Each supported quality feature exports `__n_valid_days`, `__n_bouts` and
+`__n_strides` alongside its value. Counts include only qualifying days and
+remain visible when the value is masked for fewer than three days. The
+`gait_quality_support_rule = bout_support_v1` marker identifies this policy.
+`gp-aggregate-gait` also writes `gait_T0_quality_qc.csv`, one row per
+participant/day/metric, with counts, thresholds, eligibility and rejection
+reason. Missing estimates are NaN; valid zero-walking days still contribute
+zero to walking amount and provide no gait-quality support.
+
+CLI overrides are `--min-quality-bouts-mean`, `--min-quality-bouts-p90`,
+`--min-quality-bouts-cv` and `--min-quality-days` (at least three). The GP overall
+aggregator passes its REDCap input through to this assessment. Ravenna's
+participant-level exports do not contain the per-bout evidence required to
+retrofit this policy and retain their existing rules.
 
 The final `gp-aggregate-cohorts` analysis step additionally masks all gait
 measurements for DARE-FALLSPREDICT GP and DARE-FALLSPREDICT rows where `gait_n_valid_days < 3`, while
-preserving those three QC fields. This applies to existing sensor exports and
-does not alter the standalone gait aggregation described above. Missing
+preserving QC fields. Refreshed GP quality also requires its own metric-specific
+supported-day count; other cohorts retain their existing policy. Missing
 valid-day counts are not treated as zero; populated measurements without counts
 require a refreshed source aggregation. The clinic-measured `gait_speed` in the
 clinical data is preserved. See [combined cohort exclusions](combined_cohorts.md#minimum-three-valid-days-or-nights).
 
 ### Sleep
 
-The standalone sleep aggregation does not apply a new hours-per-night threshold. It reads `sleep_output_all_guiders.csv`, keeps rows with a recognized guider source, and if present keeps only rows where `spt_found` is true. The final cohort analysis requires at least 3 eligible nights per guider.
+The GP/Empatica sleep aggregation reads `sleep_output_all_guiders.csv`, keeps a
+recognized guider source and, if present, `spt_found = true`, then requires
+**at least 85% estimated wrist wear within that guider window**. It calculates
+coverage from `sleep_nonwear_windows.csv` and the observation span in
+`recording_info.csv`. Overlapping nonwear intervals are unioned; time outside
+the recorded span counts as unavailable. Missing coverage files are an error,
+while a valid nonwear table with no intervals means no detected nonwear.
+
+This study rule is applied independently to diary, HDCZA and lower-back guiders,
+before averaging or counting nights. Guider coverage is the default because an
+SPT based on retained SIBs can shrink to a short fragment after much of the
+intended night was not recorded. Both guider and SPT coverage are reported in
+`sleep_T0_wear_qc.csv` by `gp-aggregate-sleep`; the returned subject-level schema
+is preserved. `--wear-window spt` selects the alternative denominator and
+`--min-wear-fraction` controls the threshold. Exactly 85% passes. These are
+algorithm-defined wear estimates, not confirmed physical wear.
+
+The shared API accepts `min_wear_fraction=None` for an explicit historical run.
+The Ravenna adapter retains its existing policy; this change concerns the
+reviewed GP/Empatica extraction. Final cohort assembly still requires at least
+3 qualifying nights per guider. Rebuild the GP sensor aggregate before final
+cohort assembly: an old participant-level CSV cannot reconstruct nightly wear.
 
 Sleep is summarized separately for each guider:
 
@@ -168,7 +246,12 @@ BeliefPPG heart rate:
 - Splits at gaps in either ACC or PPG. Each stream uses the smaller of the configured `1 s` gap limit and `1.5 / frequency` seconds.
 - Trims portions to common temporal coverage and keeps portions, including the first and last, only if they are at least `10 min`.
 - Runs BeliefPPG inference only on ACC/PPG portions at least `5 min` long.
-- Aggregation trims HR data to the tracker visit window when available, uses selected sleep windows, filters nonpositive and participant-level outlier HR values, then computes median day/night HR and HR dip.
+- Aggregation trims HR data to the tracker visit window when available, uses selected sleep windows, filters nonpositive and within-period outlier HR values, then computes median day/night HR and HR dip.
+- Daytime HR uses only gaps between consecutive local noon-to-noon night dates,
+  with `0 < gap < 24 h`. Missing nights are never bridged, even when the selected
+  night IDs are consecutive. Rejected candidate periods retain their bounds and
+  `day_period_status` in the returned nightly audit, but contribute neither
+  daytime HR nor a dip pair. Nocturnal estimates remain independent.
 
 HRV:
 
