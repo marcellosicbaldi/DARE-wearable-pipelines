@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "DARE-wearable-pipelines"
-version = "0.2.0"
+version = "0.3.0"
 description = "DARE-FALLSPREDICT GP and DARE-FALLSPREDICT research workflows for wrist and lower-back wearables"
 readme = "README.md"
 requires-python = ">=3.11,<3.12"

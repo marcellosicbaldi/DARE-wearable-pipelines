@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.3.0 — 2026-11-30
+
 - Honor the configured elapsed protocol limit in serial and parallel nonwear
   assessments. Include it in nonwear provenance and completion signatures;
   retain the historical sample cap when the elapsed limit is omitted.
