@@ -1,6 +1,6 @@
 # Copy to analysis_exclusions.local.toml and enter private study decisions.
 # This distributable example deliberately contains no participant IDs.
-# RMSSD/SDNN exclusions apply only to DARE-FALLSPREDICT GP T0.
+# HRV participant exclusions are retired. This legacy key is ignored; leave empty.
 # Sleep/circadian/activity exclusions apply only to DARE-FALLSPREDICT T0.
 [manual_exclusions]
 rmssd_sdnn_ids = []

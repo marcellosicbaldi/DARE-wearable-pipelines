@@ -3,8 +3,9 @@
 # DARE-FALLSPREDICT GP data paths must be absolute (a leading ~ is expanded).
 
 [heart_rate_variability]
+method = "acc_sqa_5min"
 input_root = "~/dare-data/silver"
-output_root = "~/dare-data/silver"
+output_root = "~/dare-data/silver_hrv_acc_sqa/production"
 sleep_output_root = "~/dare-data/silver"
 participant = "900001"
 visit = "T0"
@@ -30,3 +31,5 @@ max_window = "5 min"
 window_step = "1 min"
 min_beats_per_window = 30
 skip_existing = true
+# Install the hrv-sqa extra for pinned CPU quality inference.
+# Optional: sqa_cache_dir = "~/dare-models/sqa_physmd"

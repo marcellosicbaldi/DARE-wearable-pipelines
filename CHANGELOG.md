@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+- Promote ACC+SQA HRV to the default configuration, CLI and direct Python API.
+  Production aggregation uses untrimmed nightly means and participant medians
+  with three valid nights, retains zero values and all subjects, and rejects
+  legacy window inputs. Route the separate HRV root through overall exports.
+- Retire IQR metric trimming and manual RMSSD/SDNN participant exclusions from
+  production. Preserve the historical IQR reference only for retrospective
+  comparisons; default the HRV playground to untrimmed curves.
+
+- Add a Qt HRV playground with synchronized native PPG, movement/SQA spans,
+  old/new IBIs and saved RMSSD estimates, plus night navigation and optional
+  one-minute diagnostic RMSSD. Load recovered diagnostics from saved provenance.
+- Add a locked optional notebook/Qt runtime compatible with pinned Matplotlib.
+- Add a frozen-inventory cohort HRV runner with per-night checkpoints, bounded
+  native-time loading, explicit unresolved-DST exclusions and recording logs.
+  Add a separate audited duplicate-time recovery pass and combined final view.
+- Compare historical and ACC+SQA estimates at night and participant levels,
+  including data loss, three-night masking, common-statistic sensitivities and
+  matched-night participant summaries, with checksums and scientific plots.
+- Add a bounded subject/night comparison of historical saved IBIs with new HRV
+  values on identical five-minute boundaries, with original-window reproduction
+  checks, quality-rejection flags, source hashes and plots. Crop archived
+  intervals before timezone localization so unrelated DST-fold nights do not
+  affect a selected night.
+- Split the ACC+SQA profile at native clock re-anchors using the model's strict
+  affine-grid tolerance. Preserve native samples/timestamps and the model's
+  regularity check; keep legacy continuity defaults unchanged.
+
+- Add the explicit `acc_sqa_5min` Empatica HRV profile: native systolic feet,
+  exact five-minute windows on a persistent one-minute night grid, existing ACC
+  and interval cleanup, and pinned SQA-PhysMD screening with complete support and
+  at most 10% flagged time. Separate silver outputs include accepted/rejected
+  windows, beat/IBI lineage, quality scores, coverage and nightly summaries.
+- Add the optional locked `hrv-sqa` dependency, example/private configuration
+  support, and a notebook with extraction disabled by default. Legacy HRV
+  configurations retain their method. Initial validation uses synthetic signals;
+  the bounded comparison pilot remains separate from a cohort extraction.
+
 - Add participant-level sleep columns with diary-first, HDCZA-second selection
   after exclusions and the three-night minimum. Retain the guider-specific
   metrics and export the selected source/count. Add SPT duration in minutes,

@@ -121,6 +121,25 @@ gp-heart-rate --config configs/heart_rate.local.toml --participant 900001 --visi
 gp-hrv --config configs/hrv.local.toml --participant 900001
 ```
 
+HRV defaults to the **five-minute ACC+SQA pipeline**. Install the `hrv-sqa`
+extra and prepare `configs/hrv.local.toml` from `configs/hrv.example.toml`.
+Use a separate HRV silver root. Accepted window values are never trimmed by
+IQR or manual participant exclusions. Production values are nightly means,
+then participant medians across at least three valid nights per metric.
+
+When aggregating other sensors from their original silver tree, pass the HRV
+root explicitly:
+
+```bash
+gp-aggregate-hrv --silver-root ~/dare-data/silver_hrv_acc_sqa/production
+gp-aggregate-all --silver-root ~/dare-data/silver --hrv-silver-root ~/dare-data/silver_hrv_acc_sqa/production
+```
+
+Legacy HRV files are rejected by production aggregation. Historical extraction
+requires an explicit `method = "legacy"`; retrospective IQR calculations are
+isolated in the plotting/comparison reference. See
+[the method and output contract](docs/hrv_acc_sqa.md).
+
 Equivalent examples are in `notebooks/`. Keep notebook outputs cleared before
 committing. Inspect participant selection before any batch run.
 

@@ -6,6 +6,8 @@ __pycache__/
 .coverage
 htmlcov/
 .venv/
+.worktrees/
+silver_hrv_acc_sqa/
 venv/
 build/
 dist/

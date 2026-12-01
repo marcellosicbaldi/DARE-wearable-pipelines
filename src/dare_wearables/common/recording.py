@@ -5,16 +5,22 @@ import pandas as pd
 
 def continuous_intersections(acc, ppg, *, gap_seconds=1.0, min_seconds=0.0,
                              acc_frequency=None, ppg_frequency=None,
-                             split_irregular=False):
+                             split_irregular=False, cadence_rtol=0.02,
+                             cadence_atol_seconds=1e-6):
     """Intersect continuous runs in BOTH streams; never compress recording gaps.
 
     With ``split_irregular``, isolated off-cadence intervals also end a run.
     Samples and their timestamps are retained unchanged. The median cadence
     must still match each configured frequency; a wrong rate remains an error.
     The default retains strict rejection of irregular within-run intervals.
+    Cadence tolerances can be tightened for algorithms requiring affine grids;
+    compatibility callers retain the original 2% / 1-us tolerances.
     """
     if gap_seconds <= 0 or min_seconds < 0:
         raise ValueError("Gap threshold must be positive and minimum duration nonnegative.")
+    if (not np.isfinite(cadence_rtol) or cadence_rtol < 0
+            or not np.isfinite(cadence_atol_seconds) or cadence_atol_seconds < 0):
+        raise ValueError("Cadence tolerances must be finite and nonnegative.")
     def runs(frame, frequency):
         if frame.empty:
             return []
@@ -31,10 +37,10 @@ def continuous_intersections(acc, ppg, *, gap_seconds=1.0, min_seconds=0.0,
             within_run = delta[delta <= threshold]
             if len(delta) and not len(within_run):
                 raise ValueError("No continuous samples match the configured sample frequency.")
-            if len(within_run) and not np.allclose(within_run, 1 / frequency, rtol=0.02, atol=1e-6):
-                if not split_irregular or not np.isclose(np.median(within_run), 1 / frequency, rtol=0.02, atol=1e-6):
+            if len(within_run) and not np.allclose(within_run, 1 / frequency, rtol=cadence_rtol, atol=cadence_atol_seconds):
+                if not split_irregular or not np.isclose(np.median(within_run), 1 / frequency, rtol=cadence_rtol, atol=cadence_atol_seconds):
                     raise ValueError("Recording timestamps do not match the configured sample frequency.")
-                cadence_breaks = ~np.isclose(delta, 1 / frequency, rtol=0.02, atol=1e-6)
+                cadence_breaks = ~np.isclose(delta, 1 / frequency, rtol=cadence_rtol, atol=cadence_atol_seconds)
         cuts = np.flatnonzero((delta > threshold) | cadence_breaks) + 1
         edges = np.r_[0, cuts, len(frame)]
         return [(idx[a], idx[b-1]) for a, b in zip(edges[:-1], edges[1:])]

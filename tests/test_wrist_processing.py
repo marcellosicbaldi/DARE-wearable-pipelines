@@ -147,7 +147,7 @@ class WristProcessingTests(unittest.TestCase):
                 detector = stack.enter_context(patch.object(module, 'MSPTDfast', side_effect=lambda values, sampling_rate: (None, np.arange(0, len(values), sampling_rate))))
                 artifact_info = {'ectopic': [5], 'missed': [], 'extra': [], 'longshort': []}
                 stack.enter_context(patch.object(module, 'signal_fixpeaks', return_value=(artifact_info, None)))
-                kwargs = dict(input_root=root, output_root=root, participant='900001')
+                kwargs = dict(input_root=root, output_root=root, participant='900001', method='legacy')
                 result = module.run_hrv_pipeline(**kwargs)
                 self.assertEqual(result['status'], 'completed')
                 self.assertEqual(detector.call_count, 2)
@@ -187,7 +187,7 @@ class WristProcessingTests(unittest.TestCase):
                 select = stack.enter_context(patch.object(module, '_load_selected_sleep_windows', return_value=(sleep_window(acc.index[0], acc.index[-1]), None, 'synthetic')))
                 stack.enter_context(patch.object(module, 'detect_bursts', return_value=pd.DataFrame(columns=['start', 'end'])))
                 detector = stack.enter_context(patch.object(module, 'MSPTDfast', return_value=(None, [])))
-                kwargs = dict(input_root=root, output_root=root, participant='900001')
+                kwargs = dict(input_root=root, output_root=root, participant='900001', method='legacy')
                 result = module.run_hrv_pipeline(**kwargs)
                 self.assertEqual(result['status'], 'skipped')
                 self.assertTrue(pd.read_csv(result['hrv_output_path']).empty)

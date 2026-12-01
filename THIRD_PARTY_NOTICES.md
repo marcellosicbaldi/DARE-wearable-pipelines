@@ -51,6 +51,16 @@ checksum-verified external cache. Production does not require R or downloads.
 
 ## Runtime dependencies and methods
 
+The optional ACC+SQA HRV profile downloads the released PhysioKit SQA-PhysMD
+model code, configuration and checkpoint from
+[PhysiologicAILab/PhysioKit at b15f4d79980d3934f1be752897702d3c8399908e](https://github.com/PhysiologicAILab/PhysioKit/tree/b15f4d79980d3934f1be752897702d3c8399908e/src/PhysioKit2/sqa).
+Each cached asset is verified against its frozen SHA-256. The upstream MIT
+notice, copyright (c) 2023 Physiological Computing Lab, is retained in
+`licenses/physiokit-LICENSE.txt`. Weights are external runtime assets and are
+not bundled in the distribution. The inference adapter preserves the reviewed
+Wearanize+ preprocessing, seeded single-window CPU inference, and explicit
+checkpoint adaptation. PyTorch is installed through the `hrv-sqa` extra.
+
 Runtime packages are installed separately under their respective licenses.
 `uv.lock` records the selected versions and artifact hashes. Model files supplied
 by MobGap and BeliefPPG remain in those dependency distributions.

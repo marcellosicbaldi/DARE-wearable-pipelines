@@ -279,12 +279,14 @@ exports from silently bypassing the new rule.
 
 ### RMSSD and SDNN
 
-For DARE-FALLSPREDICT GP T0 participants listed in `manual_exclusions.rmssd_sdnn_ids`,
-both `hrv_rmssd` and `hrv_sdnn` are set to NaN. Other HRV and heart-rate
-metrics remain available. Numeric IDs are normalized before matching.
+Manual RMSSD/SDNN participant exclusions are retired. Production HRV uses
+ACC+SQA accepted windows and the three-night requirement. The legacy
+`manual_exclusions.rmssd_sdnn_ids` key is accepted when reading archived
+configuration files but has no effect; leave it empty in new configurations.
 
-- `rmssd_sdnn_exclusion`: `1` for the listed DARE-FALLSPREDICT GP T0 participants, otherwise `0`.
-- `rmssd_sdnn_exclusion_method`: `visual inspection` when excluded, otherwise NaN.
+The compatibility columns `rmssd_sdnn_exclusion` and
+`rmssd_sdnn_exclusion_method` are respectively zero and missing for every row.
+The separate sleep/circadian/activity exclusions below remain active.
 
 ### Sleep, circadian and activity intensity
 

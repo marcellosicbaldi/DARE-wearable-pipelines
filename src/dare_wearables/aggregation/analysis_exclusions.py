@@ -1,8 +1,8 @@
 """Private-configured exclusions and column selection for final T0 datasets.
 
 Apply after clinical/sensor joining, before the shared cohort schema and coverage
-are calculated. Source exports and automatic per-window HRV filtering are not
-modified. Participant identifiers are supplied separately from this package.
+are calculated. HRV has no manual participant exclusions; its acceptance is
+determined by ACC+SQA and minimum-night support. Identifiers remain private.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from dare_wearables.aggregation.sleep_selection import SELECTED_SLEEP_COLUMNS, a
 class AnalysisExclusions:
     """Explicit manual decisions; an empty instance opts out of manual masks."""
 
+    # Read archived configurations without reactivating the retired HRV policy.
     rmssd_sdnn_ids: tuple[str, ...] = ()
     sleep_circadian_ids: tuple[str, ...] = ()
 
@@ -97,21 +98,17 @@ def apply_analysis_exclusions(frame: pd.DataFrame, *, exclusions: AnalysisExclus
     out = frame.copy()
     subjects = normalize_subjects(out["subject"])
     t0 = out["visit"].eq("T0").fillna(False)
-    hrv_mask = (
-        t0 & out["group"].eq("BO").fillna(False)
-        & subjects.isin(normalize_subjects(pd.Series(exclusions.rmssd_sdnn_ids, dtype="string")))
-    )
     sleep_mask = (
         t0 & out["group"].eq("RA").fillna(False)
         & subjects.isin(normalize_subjects(pd.Series(exclusions.sleep_circadian_ids, dtype="string")))
     )
-    for column in ("hrv_rmssd", "hrv_sdnn"):
-        if column in out:
-            out[column] = out[column].mask(hrv_mask)
     for column in out.columns:
         if column.startswith(SLEEP_CIRCADIAN_ACTIVITY_PREFIXES) or column in SELECTED_SLEEP_COLUMNS:
             out[column] = out[column].mask(sleep_mask)
-    for flag, mask in (("rmssd_sdnn_exclusion", hrv_mask), ("sleep_circadian_exclusion", sleep_mask)):
+    # Keep historical schema columns, explicitly marking that HRV has no manual mask.
+    out["rmssd_sdnn_exclusion"] = pd.Series(0, index=out.index, dtype="int8")
+    out["rmssd_sdnn_exclusion_method"] = pd.Series(pd.NA, index=out.index, dtype="string")
+    for flag, mask in (("sleep_circadian_exclusion", sleep_mask),):
         out[flag] = mask.astype("int8")
         out[f"{flag}_method"] = pd.Series("visual inspection", index=out.index, dtype="string").where(mask)
     # The selector applies the same three-night gate before source clocks are

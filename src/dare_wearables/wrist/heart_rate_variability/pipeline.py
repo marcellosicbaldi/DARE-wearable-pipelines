@@ -10,7 +10,7 @@ from dare_wearables.common.recording import continuous_intersections, in_timezon
 from dare_wearables.common.output_state import OutputRun, signature, clear_outputs_on_failure
 
 from dare_wearables.wrist.heart_rate_variability.compute_acc_metrics import compute_acc_SMV
-from dare_wearables.wrist.heart_rate_variability.config import HRVConfig
+from dare_wearables.wrist.heart_rate_variability.config import DEFAULT_METHOD, HRVConfig
 from dare_wearables.wrist.heart_rate_variability.detect_acc_bursts import detect_bursts
 from dare_wearables.wrist.heart_rate_variability.heart_rate_fragmentation import compute_HRF
 from dare_wearables.wrist.heart_rate_variability.io import find_empatica_heart_rate_files, load_acc, load_ppg
@@ -326,7 +326,7 @@ def _empty_nocturnal_bursts() -> pd.DataFrame:
     "output_subdir": ["hrv_night.csv", "ibi_quiet.parquet", "hrv_sleep_windows_selected.csv", "hrv_completion.json"],
     "burst_output_subdir": ["nocturnal_bursts.csv"],
 })
-def run_hrv_pipeline(
+def run_legacy_hrv_pipeline(
     *,
     input_root: str | Path,
     output_root: str | Path,
@@ -625,6 +625,23 @@ def run_hrv_pipeline(
     }
 
 
+def run_hrv_pipeline(
+    *,
+    input_root: str | Path,
+    output_root: str | Path,
+    participant: str,
+    method: str = DEFAULT_METHOD,
+    **parameters: Any,
+) -> dict[str, Any]:
+    """Run production ACC+SQA; historical extraction requires method='legacy'."""
+    if method == "legacy":
+        return run_legacy_hrv_pipeline(input_root=input_root, output_root=output_root,
+                                       participant=participant, **parameters)
+    config = HRVConfig(input_root=Path(input_root), output_root=Path(output_root),
+                       participant=str(participant), method=method, **parameters)
+    return run_hrv_pipeline_from_config(config)
+
+
 def run_hrv_pipeline_from_config(
     config: HRVConfig,
     *,
@@ -635,7 +652,13 @@ def run_hrv_pipeline_from_config(
     if participant_id is None:
         raise ValueError("A participant must be provided via the config or function call.")
 
-    return run_hrv_pipeline(
+    if config.method == "acc_sqa_5min":
+        from .paper import run_acc_sqa_pipeline
+        return run_acc_sqa_pipeline(config, participant=str(participant_id), visit=visit or config.visit)
+    if config.method != "legacy":
+        raise ValueError(f"Unknown HRV method: {config.method!r}; use legacy or acc_sqa_5min.")
+
+    return run_legacy_hrv_pipeline(
         input_root=config.input_root,
         output_root=config.output_root,
         sleep_output_root=config.sleep_output_root,

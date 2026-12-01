@@ -93,7 +93,7 @@ class MinimumDataTests(unittest.TestCase):
         invalid[["rmssd", "sdnn", "mean_hr", "PIP"]] = np.nan
         row = aggregate_hrv_windows(invalid).iloc[0]
         self.assertEqual(row.hrv_n_valid_nights, 0)
-        self.assertTrue(pd.isna(row.hrv_n_beats))
+        self.assertNotIn("hrv_n_beats", row.index)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,29 @@
+# Copy to configs/hrv_acc_sqa.local.toml and set your existing silver inputs.
+# Run only when extraction is authorized. This example has not been executed.
+[heart_rate_variability]
+method = "acc_sqa_5min"
+input_root = "~/dare-data/silver"
+sleep_output_root = "~/dare-data/silver"
+# A separate, nonoverlapping silver root is mandatory for this profile.
+output_root = "~/dare-data/silver_hrv_acc_sqa"
+participant = "900001"
+visit = "T0"
+sensor = "Empatica"
+timezone = "Europe/Rome"
+output_subdir = "hrv"
+burst_output_subdir = "nocturnal_bursts"
+sleep_output_subdir = "sleep_circadian"
+sleep_output_filename = "sleep_output_all_guiders.csv"
+sleep_guider_priority = ["sleep_diary", "HDCZA", "lower_back_tib"]
+# Optional legacy fallback when sleep-pipeline outputs are unavailable:
+# sleep_windows_path = "~/dare-data/gold/sleep/night_aggregation.csv"
+# Optional shared model cache. Otherwise <output_root>/.models/sqa_physmd is used.
+# sqa_cache_dir = "~/dare-models/sqa_physmd"
+# Frozen values: quiet-context minimum 1 min; HRV windows exactly 5 min / 1-min hop.
+sampling_frequency = 64
+threshold_bursts = 0.035
+min_window = "1 min"
+max_window = "5 min"
+window_step = "1 min"
+min_beats_per_window = 30
+skip_existing = true

@@ -9,7 +9,7 @@ from dare_wearables.aggregation.merge import _normalize_keys, _outer_merge_domai
 from .activity_intensity import aggregate_activity_intensity
 from .gait import aggregate_gait
 from .heart_rate import DEFAULT_RECRUITMENT_TRACKER, aggregate_heart_rate
-from .hrv import aggregate_discarded_percent, aggregate_hrv_windows, load_and_filter_hrv
+from .hrv import aggregate_hrv
 from .sleep import AGGREGATION_METHODS, DEFAULT_SILVER_ROOT, DEFAULT_VISIT, aggregate_sleep
 from .redcap import DEFAULT_REDCAP_CSV, aggregate_redcap, merge_redcap_with_sensors
 from fallspredict_gp_pipeline.redcap.fratup import DEFAULT_FRATUP_DIR, add_fratup_arguments
@@ -27,11 +27,10 @@ def _build_non_sleep_domain_frames(
     *,
     visit: str,
     recruitment_tracker_path: str | Path | None,
+    hrv_silver_root: str | Path | None = None,
     redcap_csv: str | Path | None = None,
 ) -> list[pd.DataFrame]:
-    _, hrv_filtered_df, _, hrv_discarded_df = load_and_filter_hrv(silver_root, visit=visit)
-    hrv_df = aggregate_hrv_windows(hrv_filtered_df, visit=visit)
-    hrv_discarded_wide_df, _ = aggregate_discarded_percent(hrv_discarded_df, visit=visit)
+    hrv_df = aggregate_hrv(hrv_silver_root if hrv_silver_root is not None else silver_root, visit=visit)
     heart_rate_df, _ = aggregate_heart_rate(
         silver_root,
         recruitment_tracker_path=recruitment_tracker_path,
@@ -43,7 +42,6 @@ def _build_non_sleep_domain_frames(
 
     return [
         hrv_df,
-        hrv_discarded_wide_df,
         heart_rate_df,
         gait_df,
         activity_df,
@@ -59,6 +57,7 @@ def aggregate_all(
     redcap_csv: str | Path | None = None,
     redcap_codebook: str | Path | None = None,
     fratup_dir: str | Path | None = DEFAULT_FRATUP_DIR,
+    hrv_silver_root: str | Path | None = None,
 ) -> pd.DataFrame:
     if sleep_method not in AGGREGATION_METHODS:
         raise ValueError(f"sleep_method must be one of {AGGREGATION_METHODS}; got {sleep_method!r}")
@@ -69,6 +68,7 @@ def aggregate_all(
         silver_root,
         visit=visit,
         recruitment_tracker_path=recruitment_tracker_path,
+        hrv_silver_root=hrv_silver_root,
         redcap_csv=redcap_csv,
     )
     sensors = _outer_merge_domain_frames([sleep_df, *domain_frames])
@@ -85,6 +85,7 @@ def write_all_exports(
     redcap_csv: str | Path | None = None,
     redcap_codebook: str | Path | None = None,
     fratup_dir: str | Path | None = DEFAULT_FRATUP_DIR,
+    hrv_silver_root: str | Path | None = None,
 ) -> dict[str, tuple[Path, pd.DataFrame]]:
     if sleep_method not in SLEEP_METHOD_CHOICES:
         raise ValueError(f"sleep_method must be one of {SLEEP_METHOD_CHOICES}; got {sleep_method!r}")
@@ -99,6 +100,7 @@ def write_all_exports(
         silver_root,
         visit=visit,
         recruitment_tracker_path=recruitment_tracker_path,
+        hrv_silver_root=hrv_silver_root,
         redcap_csv=redcap_csv,
     )
 
@@ -143,6 +145,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="Recruitment tracker Excel file used by the BeliefPPG HR aggregation.",
     )
     parser.add_argument("--redcap-csv", default=None, help="Optional REDCap export to add T0 clinical variables and all monthly follow-up observations.")
+    parser.add_argument("--hrv-silver-root", default=None,
+                        help="Separate production ACC+SQA silver root. Legacy HRV inputs are rejected.")
     parser.add_argument("--redcap-codebook", default=None, help="Optional verified disease/ATC JSON mapping for the REDCap export.")
     add_fratup_arguments(parser)
     return parser
@@ -159,6 +163,7 @@ def main() -> None:
         redcap_csv=args.redcap_csv,
         redcap_codebook=args.redcap_codebook,
         fratup_dir=args.fratup_dir,
+        hrv_silver_root=args.hrv_silver_root,
     )
     for method, (path, df) in outputs.items():
         print(f"Wrote overall aggregation ({method} sleep): {path} ({len(df)} subjects, {len(df.columns)} columns)")

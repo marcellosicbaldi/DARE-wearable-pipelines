@@ -49,7 +49,7 @@ class AnalysisExclusionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "gait_n_valid_days"):
             apply_analysis_exclusions(frame.drop(columns="gait_n_valid_days"), exclusions=self.exclusions)
 
-    def test_synthetic_hrv_ids_with_padding_only_target_bo_t0(self):
+    def test_retired_hrv_ids_never_mask_new_estimates(self):
         ids = [int(i) for i in SYNTHETIC_HRV_IDS] + ["0910001", "00910001.0", "910001", "910001", "9999"]
         count = len(ids)
         excluded_count = len(SYNTHETIC_HRV_IDS) + 2
@@ -62,11 +62,9 @@ class AnalysisExclusionTests(unittest.TestCase):
                               "hrv_n_valid_nights": [3] * count,
                               **{f"hrv_{metric}_n_valid_nights": [3] * count for metric in ("rmssd", "sdnn", "mean_hr", "PIP")}})
         result = apply_analysis_exclusions(frame, exclusions=self.exclusions)
-        self.assertTrue(result.iloc[:excluded_count][["hrv_rmssd", "hrv_sdnn"]].isna().all().all())
-        self.assertEqual(result.rmssd_sdnn_exclusion.tolist(), [1] * excluded_count + [0] * 3)
-        self.assertTrue(result.rmssd_sdnn_exclusion_method.iloc[:excluded_count].eq("visual inspection").all())
-        self.assertTrue(result.rmssd_sdnn_exclusion_method.iloc[excluded_count:].isna().all())
-        self.assertTrue(result.hrv_rmssd.iloc[excluded_count:].eq(30).all())
+        pd.testing.assert_frame_equal(result[["hrv_rmssd", "hrv_sdnn"]], frame[["hrv_rmssd", "hrv_sdnn"]])
+        self.assertTrue(result.rmssd_sdnn_exclusion.eq(0).all())
+        self.assertTrue(result.rmssd_sdnn_exclusion_method.isna().all())
         for field in ("hrv_mean_hr", "hrv_PIP", "sleep_diary_tst_min", "gait_step_count"):
             pd.testing.assert_series_equal(result[field], frame[field])
 
@@ -122,7 +120,7 @@ class AnalysisExclusionTests(unittest.TestCase):
                               "visit": ["T0"] * 3, "hrv_rmssd": [float("nan")] * 3,
                               "sleep_diary_tst_min": [float("nan")] * 3})
         result = apply_analysis_exclusions(frame, exclusions=self.exclusions)
-        self.assertEqual(result.rmssd_sdnn_exclusion.tolist(), [1, 0, 0])
+        self.assertEqual(result.rmssd_sdnn_exclusion.tolist(), [0, 0, 0])
         self.assertEqual(result.sleep_circadian_exclusion.tolist(), [0, 1, 0])
         pd.testing.assert_frame_equal(result, apply_analysis_exclusions(result, exclusions=self.exclusions))
         self.assertEqual(len(result), len(frame))

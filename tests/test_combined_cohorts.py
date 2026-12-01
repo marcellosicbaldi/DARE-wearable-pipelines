@@ -285,10 +285,10 @@ class CombinedCohortsTests(unittest.TestCase):
                 rows = data.set_index(["group", "subject"])
                 bo = rows.loc[("BO", "910001")]
                 ra = rows.loc[("RA", "920001")]
-                self.assertTrue(bo[["hrv_rmssd", "hrv_sdnn"]].isna().all())
+                self.assertTrue(bo[["hrv_rmssd", "hrv_sdnn"]].notna().all())
                 self.assertEqual(bo.hrv_mean_hr, 65.)
-                self.assertEqual(bo.rmssd_sdnn_exclusion, 1)
-                self.assertEqual(bo.rmssd_sdnn_exclusion_method, "visual inspection")
+                self.assertEqual(bo.rmssd_sdnn_exclusion, 0)
+                self.assertTrue(pd.isna(bo.rmssd_sdnn_exclusion_method))
                 self.assertTrue(ra[["sleep_diary_tst_min", "hdcza_tst_min", "lower_back_tst_min", "circadian_IS", "activity_day_mvpa_min_mean"]].isna().all())
                 self.assertEqual(ra.sleep_circadian_exclusion, 1)
                 self.assertEqual(ra.sleep_circadian_exclusion_method, "visual inspection")
@@ -312,13 +312,13 @@ class CombinedCohortsTests(unittest.TestCase):
                     for flag in ("rmssd_sdnn_exclusion", "sleep_circadian_exclusion"):
                         self.assertTrue(exported.loc[exported[flag].eq(0), f"{flag}_method"].isna().all())
                 coverage = pd.read_csv(paths[f"column_coverage_T0{suffix}"]).set_index("variable")
-                self.assertEqual(coverage.loc["hrv_rmssd", "BO_nonmissing_rows"], 0)
+                self.assertEqual(coverage.loc["hrv_rmssd", "BO_nonmissing_rows"], 1)
                 self.assertEqual(coverage.loc["sleep_diary_tst_min", "RA_nonmissing_rows"], 0)
                 self.assertEqual(coverage.loc["gait_wb_30__walking_speed_mps__avg", "BO_nonmissing_rows"], 0)
                 self.assertEqual(coverage.loc["gait_wb_30__walking_speed_mps__avg", "RA_nonmissing_rows"], 1)
                 self.assertFalse(set(EXCLUDED_ANALYSIS_COLUMNS).intersection(coverage.index))
                 summary = pd.read_csv(paths[f"cohort_summary_T0{suffix}"]).set_index("group")
-                self.assertEqual(summary.loc["BO", "rmssd_sdnn_exclusions"], 1)
+                self.assertEqual(summary.loc["BO", "rmssd_sdnn_exclusions"], 0)
                 self.assertEqual(summary.loc["RA", "sleep_circadian_exclusions"], 1)
         for path, original in original_inputs.items():
             self.assertEqual(path.read_bytes(), original)

@@ -11,6 +11,8 @@ except ModuleNotFoundError:  # pragma: no cover
 
 from dare_wearables.common.paths import resolve_path
 
+DEFAULT_METHOD = "acc_sqa_5min"
+
 
 def _load_toml(config_path: str | Path) -> tuple[dict[str, Any], Path]:
     path = resolve_path(config_path)
@@ -55,6 +57,8 @@ class HRVConfig:
     window_step: str = "1 min"
     min_beats_per_window: int = 30
     skip_existing: bool = True
+    method: str = DEFAULT_METHOD
+    sqa_cache_dir: Path | None = None
 
     @classmethod
     def from_paths(
@@ -68,16 +72,21 @@ class HRVConfig:
         visit: str = "T0",
         sensor: str = "Empatica",
         timezone: str = "Europe/Rome",
+        method: str = DEFAULT_METHOD,
+        sqa_cache_dir: str | Path | None = None,
     ) -> "HRVConfig":
         return cls(
             input_root=Path(input_root),
             output_root=Path(output_root),
-            sleep_output_root=Path(sleep_output_root) if sleep_output_root else Path(output_root),
+            sleep_output_root=(Path(sleep_output_root) if sleep_output_root
+                               else Path(input_root if method == "acc_sqa_5min" else output_root)),
             sleep_windows_path=Path(sleep_windows_path) if sleep_windows_path else None,
             participant=participant,
             visit=visit,
             sensor=sensor,
             timezone=timezone,
+            method=method,
+            sqa_cache_dir=Path(sqa_cache_dir).expanduser() if sqa_cache_dir else None,
         )
 
     @classmethod
@@ -96,7 +105,8 @@ class HRVConfig:
             sleep_output_root=(
                 _resolve_absolute_path(section.get("sleep_output_root"))
                 if section.get("sleep_output_root")
-                else output_root
+                else (_resolve_absolute_path(section["input_root"])
+                      if section.get("method", DEFAULT_METHOD) == DEFAULT_METHOD else output_root)
             ),
             sleep_windows_path=_resolve_absolute_path(section.get("sleep_windows_path")),
             participant=section.get("participant"),
@@ -117,4 +127,6 @@ class HRVConfig:
             window_step=section.get("window_step", "1 min"),
             min_beats_per_window=int(section.get("min_beats_per_window", 30)),
             skip_existing=bool(section.get("skip_existing", True)),
+            method=section.get("method", DEFAULT_METHOD),
+            sqa_cache_dir=_resolve_absolute_path(section.get("sqa_cache_dir")),
         )

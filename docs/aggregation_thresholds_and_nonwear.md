@@ -255,14 +255,20 @@ BeliefPPG heart rate:
 
 HRV:
 
-- Uses selected SPT windows from the sleep pipeline, with guider priority `sleep_diary`, then `HDCZA`, then `lower_back_tib`.
-- Detects acceleration bursts and builds quiet periods between bursts.
-- Keeps quiet periods at least `1 min`.
-- Uses whole quiet periods when they are `1-5 min`; otherwise uses `5 min` windows stepped every `1 min`.
-- Requires at least `30` beats per HRV window.
-- Processes only common continuous ACC/PPG intervals within each sleep window; a missing sample ends the interval at the configured sampling frequency.
-- Retains interpolation and exports the affected-window flag, filled interval count and interpolated fraction. No fraction-based exclusion is applied.
-- Aggregation filters nonpositive and participant-level outliers for `rmssd`, `mean_hr`, `sdnn`, and `PIP`, using median +/- `3 * IQR`, then computes participant-level medians.
+The default [`acc_sqa_5min` method](hrv_acc_sqa.md) uses:
+
+- Selected SPT windows, with guider priority `sleep_diary`, `HDCZA`, then `lower_back_tib`.
+- Native continuous ACC/PPG supports, the existing acceleration screen and within-support interval cleanup.
+- Exact five-minute windows stepped every minute; at least 30 finite positive cleaned intervals.
+- Complete SQA coverage and at most 30 seconds of flagged artifacts per five-minute window.
+- A nightly mean of accepted window values; one accepted window is sufficient.
+- A participant median of nightly means, requiring three valid nights per metric.
+- No IQR trimming, nonpositive-value trimming, or manual RMSSD/SDNN participant exclusions. Zero RMSSD/PIP remain valid.
+
+The HRV silver root is separate. Supply `--hrv-silver-root` to overall aggregation
+when other sensors live in the original root. Production aggregation rejects
+legacy HRV files rather than silently mixing methods. Historical extraction
+remains available only with explicit `method = "legacy"`.
 
 Neither cardio path uses the wrist nonwear table directly, and neither imputes nonwear periods as wearable time.
 
