@@ -44,11 +44,13 @@ def _discover_heart_rate_inputs(
     hr_filename: str,
     sleep_windows_subdir: Path,
     sleep_windows_filename: str,
+    sleep_windows_root: Path | None = None,
 ) -> list[tuple[str, Path, Path]]:
     hr_pattern = str(Path("*") / visit / hr_subdir / hr_filename)
     sleep_pattern = str(Path("*") / visit / sleep_windows_subdir / sleep_windows_filename)
     hr_files = {path.parents[3].name: path for path in silver_root.glob(hr_pattern)}
-    sleep_window_files = {path.parents[3].name: path for path in silver_root.glob(sleep_pattern)}
+    window_root = sleep_windows_root if sleep_windows_root is not None else silver_root
+    sleep_window_files = {path.parents[3].name: path for path in window_root.glob(sleep_pattern)}
 
     subjects = sorted(set(hr_files).intersection(sleep_window_files))
     return [(subject, hr_files[subject], sleep_window_files[subject]) for subject in subjects]
@@ -360,6 +362,7 @@ def aggregate_heart_rate(
     hr_filename: str = DEFAULT_HR_FILENAME,
     sleep_windows_subdir: str | Path = DEFAULT_SLEEP_WINDOWS_SUBDIR,
     sleep_windows_filename: str = DEFAULT_SLEEP_WINDOWS_FILENAME,
+    sleep_windows_root: str | Path | None = None,
     time_shift_seconds: float = DEFAULT_TIME_SHIFT_SECONDS,
     min_usable_minutes: float = DEFAULT_MIN_USABLE_MINUTES,
     min_coverage_fraction: float = DEFAULT_MIN_COVERAGE_FRACTION,
@@ -378,6 +381,7 @@ def aggregate_heart_rate(
         hr_filename=hr_filename,
         sleep_windows_subdir=Path(sleep_windows_subdir),
         sleep_windows_filename=sleep_windows_filename,
+        sleep_windows_root=Path(sleep_windows_root).expanduser() if sleep_windows_root is not None else None,
     ):
         nightly_df = aggregate_participant_heart_rate(
             subject,
@@ -443,6 +447,7 @@ def write_heart_rate_exports(
     hr_filename: str = DEFAULT_HR_FILENAME,
     sleep_windows_subdir: str | Path = DEFAULT_SLEEP_WINDOWS_SUBDIR,
     sleep_windows_filename: str = DEFAULT_SLEEP_WINDOWS_FILENAME,
+    sleep_windows_root: str | Path | None = None,
     time_shift_seconds: float = DEFAULT_TIME_SHIFT_SECONDS,
     min_usable_minutes: float = DEFAULT_MIN_USABLE_MINUTES,
     min_coverage_fraction: float = DEFAULT_MIN_COVERAGE_FRACTION,
@@ -460,6 +465,7 @@ def write_heart_rate_exports(
         hr_filename=hr_filename,
         sleep_windows_subdir=sleep_windows_subdir,
         sleep_windows_filename=sleep_windows_filename,
+        sleep_windows_root=sleep_windows_root,
         time_shift_seconds=time_shift_seconds,
         min_usable_minutes=min_usable_minutes,
         min_coverage_fraction=min_coverage_fraction,
@@ -475,12 +481,15 @@ def write_heart_rate_exports(
         "minimum_valid_periods": 3, "dip": "both day and night must independently pass support",
         "threshold_status": "provisional study criteria", "silver_root": str(silver_root.resolve()),
         "timestamp_quality": nightly.attrs.get("timestamp_quality", []),
+        "sleep_windows_root": str(Path(sleep_windows_root).expanduser().resolve()) if sleep_windows_root is not None else str(silver_root.resolve()),
     }, indent=2, default=str) + "\n")
     return output_path, subject_df
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Aggregate T0 BeliefPPG heart-rate silver-layer outputs.")
+    parser.add_argument("--sleep-windows-root", default=None,
+                        help="Separate HRV root containing selected sleep windows; defaults to --silver-root.")
     parser.add_argument(
         "--silver-root",
         default=str(DEFAULT_SILVER_ROOT),
@@ -535,6 +544,7 @@ def main() -> None:
         output_dir=args.output_dir,
         hr_subdir=args.hr_subdir,
         sleep_windows_subdir=args.sleep_windows_subdir,
+        sleep_windows_root=args.sleep_windows_root,
         time_shift_seconds=args.time_shift_seconds,
         min_usable_minutes=args.min_usable_minutes,
         min_coverage_fraction=args.min_coverage_fraction,

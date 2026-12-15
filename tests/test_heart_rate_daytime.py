@@ -34,6 +34,23 @@ def fixture_range(*args, **kwargs):
 
 
 class HeartRateDaytimeTests(unittest.TestCase):
+    def test_selected_sleep_windows_can_live_in_separate_hrv_root(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);wrist=root/'wrist';hrv=root/'hrv'
+            _,windows=self.write_inputs(wrist,[
+                ('2024-01-01 22:00','2024-01-02 06:00'),
+                ('2024-01-02 22:00','2024-01-03 06:00'),
+                ('2024-01-03 22:00','2024-01-04 06:00')])
+            expected,expected_nights=aggregate_heart_rate(wrist,recruitment_tracker_path=None,time_shift_seconds=0)
+            destination=hrv/windows.relative_to(wrist)
+            destination.parent.mkdir(parents=True)
+            windows.replace(destination)
+            absent,_=aggregate_heart_rate(wrist,recruitment_tracker_path=None,time_shift_seconds=0)
+            self.assertTrue(absent.empty)
+            actual,nights=aggregate_heart_rate(wrist,sleep_windows_root=hrv,recruitment_tracker_path=None,time_shift_seconds=0)
+            pd.testing.assert_frame_equal(actual,expected)
+            pd.testing.assert_frame_equal(nights,expected_nights)
+
     def write_inputs(self, root, windows):
         hr_dir = root / "7/T0/Empatica/beliefppg"
         sleep_dir = root / "7/T0/Empatica/hrv"

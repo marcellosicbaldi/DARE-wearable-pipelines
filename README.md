@@ -19,6 +19,9 @@ The shared [timestamp contract and audit/reprocessing commands](docs/timestamp_n
 reconstruct Empatica acquisition instants as aware UTC before analysis. McRoberts
 requires verified recording-specific clock evidence; its packet-quality quarantine
 remains separate. Use new versioned output roots when migrating historical data.
+After conversion, use the [dependent-analysis notebook](notebooks/reprocess_empatica_dependents.ipynb)
+and [rerun guide](docs/empatica_dependent_reprocessing.md) to rebuild the selected
+wrist analyses and subset aggregates from corrected inputs.
 
 The optional [SleepNet comparison notebook](notebooks/compare_sleepnet_vh2015.ipynb)
 compares GP/Empatica T0 sleep parameters with VH2015. SleepNet uses five-minute

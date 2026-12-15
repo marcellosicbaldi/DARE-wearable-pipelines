@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Add a user-run Empatica follow-up notebook and explicit-selection runner for
+  reconstructed inputs: full-recording pilots, shared sleep/circadian/activity,
+  heart rate, HRV from new SPTs, subset exports and separate optional model runs.
+  Protect existing output roots, validate UTC provenance and verify dependency
+  outputs before resuming or aggregating; keep lower-back timing separate.
+  Map BeliefPPG prediction midpoints onto native PPG acquisition indices, following
+  its sample-index convention, and invalidate older HR completion signatures.
+
 - Establish `utc-acquisition-v1` before analysis across Empatica and McRoberts.
   Reconstruct native Empatica streams from UTC microsecond acquisition anchors,
   audit file offsets and exact/conflicting duplicates, and exclude unresolved

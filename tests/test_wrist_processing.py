@@ -245,6 +245,33 @@ class WristProcessingTests(unittest.TestCase):
                     module.run_heart_rate_pipeline(**kwargs)
                 self.assertFalse(result['output_path'].exists())
 
+    def test_heart_rate_midpoints_use_native_ppg_instants_and_independent_origin(self):
+        module=importlib.import_module('dare_wearables.wrist.heart_rate.pipeline')
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            root=Path(tmp)
+            acc,_=sensor_frames(frequency=64,seconds=12)
+            start=acc.index[0].tz_convert('UTC')+pd.Timedelta(milliseconds=250)
+            native_times=pd.to_datetime(start.value+np.rint(np.arange(800)*1e9/63.9).astype(np.int64),utc=True)
+            ppg=pd.DataFrame({'ppg':0.},index=native_times)
+            files={name:root/(name+'.parquet') for name in ('ppg','acc')}
+            for path in files.values():path.write_bytes(b'synthetic')
+            stack.enter_context(patch.object(module,'find_empatica_ppg_acc_files',return_value=files))
+            stack.enter_context(patch.object(module,'load_ppg',return_value=ppg))
+            stack.enter_context(patch.object(module,'load_acc',return_value=acc))
+            stack.enter_context(patch.object(module,'_split_recording_portions',return_value=([acc],[ppg])))
+            inference=Mock(return_value=(np.array([60.]),np.array([1.]),np.array([[2.,4.]])))
+            stack.enter_context(patch.dict('sys.modules',{'beliefppg':SimpleNamespace(infer_hr_uncertainty=inference)}))
+            kwargs=dict(input_root=root,output_root=root,participant='900001',
+                        min_inference_minutes=.1,skip_existing=False)
+            result=module.run_heart_rate_pipeline(**kwargs)
+            timestamp=pd.Timestamp(pd.read_csv(result['output_path'],index_col=0).index[0])
+            self.assertEqual(timestamp,ppg.index[192])
+            self.assertNotEqual(timestamp,acc.index[0]+pd.Timedelta(seconds=3))
+            inference.return_value=(np.array([60.]),np.array([1.]),np.array([[20.,22.]]))
+            with self.assertRaisesRegex(ValueError,'outside the recording'):
+                module.run_heart_rate_pipeline(**kwargs)
+            self.assertFalse(result['output_path'].exists())
+
 
 if __name__ == '__main__':
     unittest.main()
