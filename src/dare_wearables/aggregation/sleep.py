@@ -214,6 +214,10 @@ def _valid_sleep_rows(sleep_df: pd.DataFrame) -> pd.DataFrame:
     out = out.loc[out["_guider_source"].notna()].copy()
     if "spt_found" in out.columns:
         out = out.loc[_is_true(out["spt_found"])].copy()
+    if "sleep_metrics_available" in out.columns:
+        out = out.loc[_is_true(out["sleep_metrics_available"])].copy()
+    elif "sleep_metrics_complete" in out.columns:
+        out = out.loc[_is_true(out["sleep_metrics_complete"])].copy()
     return out
 
 

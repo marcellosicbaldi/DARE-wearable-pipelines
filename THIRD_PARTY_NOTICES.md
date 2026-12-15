@@ -51,6 +51,15 @@ checksum-verified external cache. Production does not require R or downloads.
 
 ## Runtime dependencies and methods
 
+The optional SleepNet adapter uses external
+[OxWearables/asleep 0.4.18, commit 5fad27fc1d9f62e7936b69b6fc94ede8c58fdfd0](https://github.com/OxWearables/asleep/tree/5fad27fc1d9f62e7936b69b6fc94ede8c58fdfd0)
+and its released `sleepnet_apr_16_2024.mdl` checkpoint in a separate environment.
+Upstream retains its Academic Use Licence, Copyright © 2022, University of Oxford.
+Their source and weights are not bundled. The worker verifies frozen hashes
+and calls the upstream model and inference utilities; no upstream source is
+copied into this repository. See `docs/sleepnet.md` for the preprocessing and
+sequence-context adaptation.
+
 The optional ACC+SQA HRV profile downloads the released PhysioKit SQA-PhysMD
 model code, configuration and checkpoint from
 [PhysiologicAILab/PhysioKit at b15f4d79980d3934f1be752897702d3c8399908e](https://github.com/PhysiologicAILab/PhysioKit/tree/b15f4d79980d3934f1be752897702d3c8399908e/src/PhysioKit2/sqa).

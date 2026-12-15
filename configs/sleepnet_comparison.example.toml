@@ -1,0 +1,27 @@
+# Copy to sleepnet_comparison.local.toml; keep real paths/IDs in that ignored file.
+[sleepnet_comparison]
+silver_root = "~/dare-data/silver"
+output_root = "~/dare-data/analyses/sleepnet_comparison"
+diary_csv_path = "~/dare-data/gold/sleep/diary_t0.csv"
+lb_tib_csv_path = "~/dare-data/gold/sleep/tib_lowerBack_t0.csv"
+# Optional: recruitment_tracker_path = "~/dare-data/recruitment_tracker.xlsx"
+# Optional read-only check of existing VH2015 outputs:
+baseline_root = "~/dare-data/silver"
+visit = "T0"
+sensor = "Empatica"
+participant_ids = []
+timezone = "Europe/Rome"
+parquet_engine = "fastparquet"
+nonwear_method = "empatica_detach"
+min_wear_fraction = 0.85
+wear_window = "guider"
+min_valid_nights = 3
+# "all" keeps separate guider scenarios; the cohort notebook selects diary/HDCZA fallback.
+guider_policy = "diary_then_hdcza"
+
+[sleepnet_comparison.sleepnet]
+inference_python = "~/miniconda3/envs/sleepnet/bin/python"
+source_repo = "~/research/DREAMT/SleepNet/SleepNet/vendor/asleep-0.4.18"
+weights_path = "~/research/DREAMT/SleepNet/SleepNet/torch_hub_cache/checkpoints/sleepnet_apr_16_2024.mdl"
+device = "cpu"
+boundary_min_minutes = 5.0
