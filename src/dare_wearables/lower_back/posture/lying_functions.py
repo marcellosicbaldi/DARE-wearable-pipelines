@@ -628,6 +628,31 @@ def plot_week_tib(theta_1hz, labels_1hz, tib_df, subject_id = None, naps_df=None
     else:
         plt.show()
 
+def tib_observation_coverage(tib_df, observed_1hz):
+    """Report observed/unknown 1 Hz support independently of wear decisions.
+
+    Use the same clipped endpoint convention as TIB QC. This helper also lets
+    saved TIB tables acquire coverage fields without rerunning posture or gait.
+    A missing observation is never counted as wear or nonwear.
+    """
+    columns = ["observed_hours_night", "time_invalid_hours_night", "observed_frac_in_tib"]
+    if tib_df.empty:
+        return pd.DataFrame(index=tib_df.index, columns=columns, dtype=float)
+    observed = observed_1hz.fillna(False).astype(bool)
+    if (observed.empty or not observed.index.is_unique or
+            not observed.index.is_monotonic_increasing):
+        raise ValueError("TIB coverage requires a nonempty increasing observation grid.")
+    rows = []
+    for row in tib_df.itertuples():
+        ns, ne = max(pd.Timestamp(row.night_start), observed.index[0]), min(pd.Timestamp(row.night_end), observed.index[-1])
+        ts, te = max(pd.Timestamp(row.tib_start), observed.index[0]), min(pd.Timestamp(row.tib_end), observed.index[-1])
+        night = observed.loc[ns:ne]
+        inside = observed.loc[ts:te]
+        rows.append([float(night.sum()/3600), float((~night).sum()/3600),
+                     float(inside.mean()) if len(inside) else 0.])
+    return pd.DataFrame(rows, index=tib_df.index, columns=columns)
+
+
 def qc_tib_night_wear(
     tib_df: pd.DataFrame,
     wear_1hz: pd.Series,
@@ -664,7 +689,10 @@ def qc_tib_night_wear(
     tib_qc : pd.DataFrame
         tib_df plus QC metrics + columns:
         ['wear_hours_night','max_cont_nonwear_h_night','wear_frac_in_tib',
-         'tib_duration_h','overlap_night_h','tib_valid','invalid_reasons']
+         'tib_duration_h','overlap_night_h','tib_valid','invalid_reasons',
+         'observed_hours_night','time_invalid_hours_night','observed_frac_in_tib']
+        Coverage columns are always present, including unsegmented recordings
+        and empty tables. Without observed_1hz, existing grid points are observed.
     tib_valid : pd.DataFrame
         Subset of tib_qc where tib_valid == True
     """
@@ -673,6 +701,8 @@ def qc_tib_night_wear(
         tib_qc = pd.DataFrame(columns=list(tib_df.columns) if tib_df is not None else [])
         tib_qc["tib_valid"] = pd.Series(dtype=bool)
         tib_qc["invalid_reasons"] = pd.Series(dtype=str)
+        for column in ("observed_hours_night", "time_invalid_hours_night", "observed_frac_in_tib"):
+            tib_qc[column] = pd.Series(dtype=float)
         return tib_qc, tib_qc.copy()
 
     w = wear_1hz.sort_index().fillna(False).astype(bool)
@@ -789,12 +819,10 @@ def qc_tib_night_wear(
             "tib_valid": tib_valid,
             "invalid_reasons": ";".join(reasons),
         })
-        if observed_1hz is not None:
-            row["observed_hours_night"] = float(observed.loc[ns:ne].sum()/3600)
-            row["time_invalid_hours_night"] = float((~observed.loc[ns:ne]).sum()/3600)
-            row["observed_frac_in_tib"] = float(observed.loc[ts:te].mean()) if len(ww_tib) else 0.
         out.append(row)
 
     tib_qc = pd.DataFrame(out)
+    coverage = tib_observation_coverage(tib_qc, observed)
+    tib_qc[coverage.columns] = coverage
     tib_valid_df = tib_qc[tib_qc["tib_valid"]].reset_index(drop=True)
     return tib_qc, tib_valid_df

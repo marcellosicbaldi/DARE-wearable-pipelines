@@ -194,7 +194,12 @@ def detect_nonwear(acc_df, *, freq=100., options=None, segment_bounds=None):
         raise ValueError("detect_nonwear requires the ggir_2023_matched profile.")
     if not np.isfinite(freq) or freq <= 0 or not float(options.step_seconds * freq).is_integer():
         raise ValueError("GGIR requires a positive rate with whole-sample decision epochs.")
-    times = pd.DatetimeIndex(acc_df["ts"].to_numpy()).as_unit("ns")
+    # NumPy datetime64 has no timezone and Polars exposes UTC-valued naive
+    # values through to_numpy(). Keep the acquisition timezone in every bout
+    # and window export, including segmented and empty outputs.
+    times = pd.DatetimeIndex(acc_df["ts"].to_pandas()).as_unit("ns")
+    if times.tz is not None:
+        times = times.tz_convert("UTC")
     if times.hasnans or np.any(np.diff(times.asi8) <= 0):
         raise ValueError("GGIR input timestamps must be strictly increasing.")
     axes = [acc_df[name].to_numpy() for name in ("x", "y", "z")]

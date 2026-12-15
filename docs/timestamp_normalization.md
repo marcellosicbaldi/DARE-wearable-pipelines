@@ -230,6 +230,62 @@ duplicates/overlaps, real gaps, restarts, stream alignment, unknown support,
 calendar boundaries, elapsed protocol limits and cache invalidation. Representative
 validation should precede any full cohort rerun; these commands never launch one.
 
+## Reviewing completed lower-back pilots
+
+GGIR exports must retain UTC in both `win_start` and `win_end`; NumPy datetime64
+alone cannot preserve that metadata. TIB QC/valid tables always include
+`observed_hours_night`, `time_invalid_hours_night` and `observed_frac_in_tib`,
+including recordings with no gaps and empty tables. These coverage fields use
+the existing TIB QC endpoint convention and do not change wear/TIB decisions.
+
+For a completed UTC pilot produced before these export fixes, write a separate
+metadata-only derivative:
+
+```bash
+python scripts/reexport_lower_back_time_metadata.py \
+  --run /absolute/path/to/completed_full_run \
+  --output /absolute/path/to/new_metadata_derivative_v1
+```
+
+The command verifies parent completion/output hashes and source stat identities.
+It restores GGIR timezones only when every sample boundary matches a saved aware
+UTC respiration feature. It adds coverage from saved observation flags, or from
+frozen single-segment QC with no invalid intervals when that grid was not saved.
+It rejects contradictory/missing anchors and discontinuous inputs without a
+saved observation grid. Scientific columns and numeric timestamp values remain
+unchanged. The new `metadata_derivative.json` records corrections, source hashes,
+clock assumptions and links to the parent's unknown intervals. It is not a new
+full pipeline completion; original files and manifests remain immutable.
+
+Then compare representative wrist/back movement using the pilot's exact clock
+policy, before/after each transition and across its night:
+
+```bash
+python scripts/compare_wrist_lower_back_dst.py \
+  --pilot-run /absolute/path/to/completed_full_run \
+  --wrist-root /absolute/path/to/acquisition_utc_wrist_root \
+  --recording 900001:T0:2025-03-30 \
+  --output /absolute/path/to/new_movement_comparison_v1
+```
+
+The invented identifier is an explicit selection, not a cohort default. At most
+four recordings are accepted. Wrist input must retain native acquisition UTC.
+McRoberts decodes only the requested night and bounded 08:00–14:00 windows on the
+preceding and transition dates. Plots show per-second native norm ranges with
+Rome labels on an elapsed UTC axis, preserving both autumn hours. Saved norm
+summaries retain UTC and missing bins remain unknown; no signal is interpolated.
+Diagnostic correlations compare zero and +/- one-hour shifts on the same
+observed support. They never choose/apply a clock correction and do not establish
+absolute synchronization, actual setup time or absence of clock drift.
+If the preceding day lacks wrist support, explicitly select an earlier day with
+`SUBJECT:VISIT:YYYY-MM-DD:2` (or `:3`). Keep the original missing-support audit;
+choose the comparison day by data availability, not correlation strength.
+
+Processing-source changes invalidate resume of an old frozen run as intended.
+Keep its original snapshot for historical verification; create a new run for
+future scientific processing with the revised code. Review metadata derivatives
+separately rather than editing the old run plan or declaring a new full rerun.
+
 ## Production integration
 
 Prepare the release in a separate `codex/timestamp-production` worktree based on

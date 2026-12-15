@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Preserve UTC in GGIR window/bout exports across Polars and Parquet boundaries.
+  Export TIB observed/unknown coverage for every recording, including empty
+  tables, without changing detector or TIB decisions. Add verified metadata-only
+  derivatives of frozen runs and bounded wrist/back DST comparison commands.
+
 - Adopt the McRoberts study policy of Italian time at setup, then a fixed
   per-recording offset. Prefer source-bound setup manifests, explicitly audit
   recording-start proxies, preserve strict/quarantine checks and reject invalid
