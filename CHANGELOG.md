@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Add an optional shared SleepNet classifier and user-run GP/Empatica T0
+  comparison notebook. Five consecutive minutes of SleepNet sleep establish
+  boundaries; raw epoch labels inside them determine metrics. Preserve VH2015
+  defaults, isolate outputs, pin external model assets and audit missingness.
+  Supply each guider's final VH2015 SPT as SleepNet context without padding;
+  retain separate guider predictions and mark outside-window epochs unscored.
+  Compute metrics from scored epochs despite gaps, retain coverage flags, and
+  support read-only recalculation from saved pilot predictions.
+  Add an all-subject T0 batch with diary-first nightly selection and HDCZA
+  fallback, matched VH2015 SPT inputs, resumable subjects and automatic plots.
+  Recalculate saved SleepNet labels in fixed common VH2015 SPTs, without a
+  minimum SleepNet sleep bout; separate total/interior wake and preserve the
+  original metrics. Pin the explorer to derived common-SPT tables and boundaries.
+
 - Promote ACC+SQA HRV to the default configuration, CLI and direct Python API.
   Production aggregation uses untrimmed nightly means and participant medians
   with three valid nights, retains zero values and all subjects, and rejects

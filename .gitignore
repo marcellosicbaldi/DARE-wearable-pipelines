@@ -49,6 +49,7 @@ other_pipelines/
 *.xls
 *.parquet
 *.parq
+*.avro
 *.bin
 *.BIN
 *.omx

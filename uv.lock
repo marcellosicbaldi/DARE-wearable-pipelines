@@ -69,6 +69,15 @@ wheels = [
 ]
 
 [[package]]
+name = "avro"
+version = "1.12.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/60/00/af1eec633637e12d0945a97f05a429eed83ac45865af60cb453db4689d95/avro-1.12.1.tar.gz", hash = "sha256:c5b8dd2dd4c10816f0dc127cc29cfd43b5e405cf7e6840e89460a024bf3d098d", size = 91115, upload-time = "2025-10-15T21:05:33.859Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f0/2b/3d5f41d5b46246216fa62d1a0a6813c74ba8b0ef990644b6bd3cde82d042/avro-1.12.1-py2.py3-none-any.whl", hash = "sha256:970475dd6457924533966fe761be607c759d5a48390cc8fbed472f7c9a8868f2", size = 124250, upload-time = "2025-10-15T21:05:32.815Z" },
+]
+
+[[package]]
 name = "backports-tarfile"
 version = "1.2.0"
 source = { registry = "https://pypi.org/simple" }
@@ -246,6 +255,7 @@ name = "dare-wearable-pipelines"
 version = "0.3.0"
 source = { editable = "." }
 dependencies = [
+    { name = "avro" },
     { name = "dotmap" },
     { name = "fastparquet" },
     { name = "matplotlib" },
@@ -284,9 +294,13 @@ dev = [
     { name = "build" },
     { name = "twine" },
 ]
+notebook = [
+    { name = "ipykernel" },
+]
 
 [package.metadata]
 requires-dist = [
+    { name = "avro", specifier = "==1.12.1" },
     { name = "beliefppg", marker = "extra == 'heart-rate'", specifier = "==0.3.1" },
     { name = "dotmap", specifier = "==1.3.30" },
     { name = "fastparquet", specifier = "==2025.12.0" },
@@ -318,6 +332,7 @@ dev = [
     { name = "build", specifier = "==1.4.0" },
     { name = "twine", specifier = "==6.2.0" },
 ]
+notebook = [{ name = "ipykernel", specifier = "==7.2.0" }]
 
 [[package]]
 name = "debugpy"
@@ -1096,9 +1111,6 @@ wheels = [
 name = "nvidia-cufft-cu12"
 version = "11.2.1.3"
 source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "nvidia-nvjitlink-cu12" },
-]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/27/94/3266821f65b92b3138631e9c8e7fe1fb513804ac934485a8d05776e1dd43/nvidia_cufft_cu12-11.2.1.3-py3-none-manylinux2014_x86_64.whl", hash = "sha256:f083fc24912aa410be21fa16d157fed2055dab1cc4b6934a0e03cba69eb242b9", size = 211459117, upload-time = "2024-04-03T20:57:40.402Z" },
 ]

@@ -15,6 +15,12 @@ Research wearable workflows for the DARE-FALLSPREDICT GP and DARE-FALLSPREDICT s
 
 ## Workflow overview
 
+The optional [SleepNet comparison notebook](notebooks/compare_sleepnet_vh2015.ipynb)
+compares GP/Empatica T0 sleep parameters with VH2015. SleepNet uses five-minute
+sleep bouts only to establish boundaries and retains all raw predictions inside
+the sleep period. See [setup, definitions and outputs](docs/sleepnet.md).
+VH2015 remains the default classifier.
+
 Device-specific preprocessing feeds shared feature extraction and aggregation
 for both studies. Sensor summaries are joined with clinical data for combined
 cohort exports.
