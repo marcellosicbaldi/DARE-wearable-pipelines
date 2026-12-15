@@ -17,6 +17,8 @@ import pandas as pd
 from dare_wearables.common.output_state import _digest, signature
 from dare_wearables.lower_back.io import mcroberts_loader
 from dare_wearables.lower_back.io.timestamp_quality import TimestampOptions
+from dare_wearables.lower_back.io.clock import clock_configuration
+from dare_wearables.common.time import instant, UncertainTimeError, utc_index
 from dare_wearables.redcap.identity import normalize_subjects
 
 CHANNELS = ('ax', 'ay', 'az', 'gx', 'gy', 'gz')
@@ -56,6 +58,16 @@ class AnnotationConfig:
     timestamp_policy: str = 'quarantine_bad_anchors'
     protocol_hours: float = 168.
     reviewer: str = ''
+    clock_basis: str = 'italian_setup_fixed'
+    setup_manifest: str | None = None
+    allow_recording_start_proxy: bool = True
+    clock_evidence: str | None = None
+    utc_offset_minutes: int | None = None
+
+    def timestamp_options(self):
+        return TimestampOptions(policy=self.timestamp_policy, clock_basis=self.clock_basis,
+            setup_manifest=self.setup_manifest, allow_recording_start_proxy=self.allow_recording_start_proxy,
+            clock_evidence=self.clock_evidence, utc_offset_minutes=self.utc_offset_minutes)
 
     @classmethod
     def from_toml(cls, path):
@@ -72,7 +84,7 @@ class AnnotationConfig:
         subject_id(result.subject)
         if not re.fullmatch(r'T\d+', result.visit):
             raise ValueError('visit must be a protocol visit such as T0.')
-        TimestampOptions(policy=result.timestamp_policy).validate()
+        result.timestamp_options().validate()
         if not np.isfinite(result.protocol_hours) or not 0 < result.protocol_hours <= 168:
             raise ValueError('protocol_hours must be in (0, 168].')
         for folder in (result.output_root, result.cache_root):
@@ -137,6 +149,12 @@ class Diary:
                 if end == start:
                     issues.append(f'Day {day}, period {slot}: zero duration; excluded.')
                     continue
+                try:
+                    start = instant(start, naive_zone='Europe/Rome', role='lower-back diary start')
+                    end = instant(end, naive_zone='Europe/Rome', role='lower-back diary end')
+                except UncertainTimeError:
+                    issues.append(f'Day {day}, period {slot}: ambiguous/nonexistent Italian diary time; excluded.')
+                    continue
                 intervals.append({'id': f'diary_{day}_{slot}', 'start_ns': int(start.value), 'end_ns': int(end.value),
                                   'diary_day': day, 'period_slot': slot, 'diary_date': date_text,
                                   'start_field': a + suffix, 'end_field': b + suffix,
@@ -162,7 +180,7 @@ def write_raw_cache(folder, frame, *, source, identity, fs, hours, policy):
     """Cache exact float64 raw values and int64 timestamps, never shifted/interpolated."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    times = pd.DatetimeIndex(frame.datetime).as_unit('ns').asi8
+    times = utc_index(frame.datetime, role='annotation signal cache').asi8
     if len(times) < 2 or not np.isfinite(fs) or fs <= 0:
         raise ValueError('Recording has no usable paired raw samples.')
     period = int(round(1e9 / fs))
@@ -193,11 +211,13 @@ def write_raw_cache(folder, frame, *, source, identity, fs, hours, policy):
         seg_ids.extend([seg] * len(starts))
     np.savez(folder / 'overview.npz', bins=np.asarray(bins, dtype=np.int64), lo=np.asarray(lo), hi=np.asarray(hi),
              segments=np.asarray(seg_ids))
-    meta = {'schema': 1, 'source': str(source), 'input_identity': identity, 'sample_rate_hz': float(fs),
+    meta = {'schema': 2, 'source': str(source), 'input_identity': identity, 'sample_rate_hz': float(fs),
             'n_samples': n, 'start_ns': int(times[0]), 'end_ns': min(protocol_end, int(times[-1]) + period),
             'segments': segments.tolist(), 'gaps': gaps, 'timestamp_policy': policy,
             'channels': list(CHANNELS), 'signals_dtype': 'float64',
-            'source_first_sample': str(pd.Timestamp(times[0])), 'source_last_sample': str(pd.Timestamp(times[-1]))}
+            'time_basis': 'UTC', 'clock_resolution': frame.attrs.get('timestamp_quality', {}).get('clock_resolution'),
+            'source_first_sample': pd.Timestamp(times[0], tz='UTC').isoformat(),
+            'source_last_sample': pd.Timestamp(times[-1], tz='UTC').isoformat()}
     atomic_json(folder / 'metadata.json', meta)
     del signals
     return meta
@@ -207,7 +227,10 @@ def prepare_cache(config, subject):
     source = recording_path(config, subject)
     identity = signature({}, [source])
     import dare_wearables.lower_back.io.timestamp_quality as quality
-    parameters = {'cache_revision': 1, 'timestamp_policy': config.timestamp_policy, 'hours': config.protocol_hours,
+    options = config.timestamp_options()
+    parameters = {'cache_revision': 2, 'timestamp_policy': config.timestamp_policy, 'hours': config.protocol_hours,
+                  'clock_configuration': clock_configuration(options),
+                  'clock_sha256': _digest(Path(mcroberts_loader.__file__).with_name('clock.py')),
                   'reader_sha256': _digest(mcroberts_loader.__file__), 'quality_sha256': _digest(quality.__file__)}
     key = signature(parameters, [source])
     folder = config.cache_root / key
@@ -220,7 +243,9 @@ def prepare_cache(config, subject):
     temporary = Path(tempfile.mkdtemp(prefix='.preparing-', dir=config.cache_root))
     try:
         frame = mcroberts_loader.read_dp7_as_dataframe_fast(source, verbose=0,
-                    timestamps=TimestampOptions(policy=config.timestamp_policy))
+                    timestamps=options)
+        if clock_configuration(options) != parameters['clock_configuration']:
+            raise ValueError('Setup manifest changed during loading.')
         fs = frame.attrs['sample_rate_hz']
         write_raw_cache(temporary, frame, source=source, identity=identity, fs=fs,
                         hours=config.protocol_hours, policy=config.timestamp_policy)
@@ -244,7 +269,7 @@ class RawCache:
     def __init__(self, folder):
         self.folder = Path(folder)
         self.meta = json.loads((self.folder / 'metadata.json').read_text())
-        if self.meta.get('schema') != 1:
+        if self.meta.get('schema') != 2 or self.meta.get('time_basis') != 'UTC':
             raise ValueError('Unsupported raw cache format.')
         self.times = np.load(self.folder / 'timestamps.npy', mmap_mode='r', allow_pickle=False)
         self.values = np.load(self.folder / 'signals.npy', mmap_mode='r', allow_pickle=False)
@@ -268,7 +293,7 @@ class RawCache:
 
     def boundary(self, sample, edge='start'):
         ns = self.boundary_ns(sample,edge)
-        return {'sample': int(sample), 'seconds': self.seconds(ns), 'time': pd.Timestamp(ns).isoformat()}
+        return {'sample': int(sample), 'seconds': self.seconds(ns), 'time': pd.Timestamp(ns, tz='UTC').isoformat()}
 
     def snap(self, seconds, edge='start'):
         if not isinstance(seconds, (int, float)) or not np.isfinite(seconds):

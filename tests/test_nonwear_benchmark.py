@@ -97,11 +97,21 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(detail[2]['start_error_seconds'], 0)
 
     def test_day_night_support_omits_unobserved_time(self):
-        times = pd.date_range('2024-01-01 21:59:58', periods=6, freq='s').asi8
+        times = pd.date_range('2024-01-01 21:59:58', periods=6, freq='s', tz='Europe/Rome').tz_convert('UTC').asi8
         support = bench.periods(times)
         self.assertEqual(bench.length(support['day']), 2)
         self.assertEqual(bench.length(support['night']), 4)
         self.assertEqual(bench.length(support['all']), 6)
+
+    def test_day_night_calendar_support_across_dst(self):
+        from dare_wearables.common.time import local_day_bounds
+        for date,hours,night in [('2025-03-30',23,9),('2025-10-26',25,11)]:
+            start,end=local_day_bounds(date)
+            times=pd.date_range(start,end,freq='s',inclusive='left').asi8
+            support=bench.periods(times)
+            self.assertEqual(bench.length(support['all']),hours*3600)
+            self.assertEqual(bench.length(support['night']),night*3600)
+            self.assertEqual(bench.length(support['day']),14*3600)
 
     def test_gap_spanning_reference_keeps_one_episode_and_excludes_synthetic_samples(self):
         class Cache:
@@ -127,7 +137,7 @@ class BenchmarkTests(unittest.TestCase):
     def test_complete_subject_pipeline_on_invented_signals(self):
         fs = 5
         n = fs*3*3600
-        times = pd.date_range('2024-01-01', periods=n, freq='200ms')
+        times = pd.date_range('2024-01-01', periods=n, freq='200ms', tz='UTC')
         moving = .12*np.sin(np.arange(n)/fs)
         moving[fs*3600:fs*5400] = 0
         raw = pd.DataFrame({'datetime': times,

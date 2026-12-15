@@ -158,13 +158,13 @@ class LabelStore:
                 end_ns = min(self.cache.boundary_ns(b), int(self.cache.times[b-1]) + round(1e9/self.cache.fs))
                 from pandas import Timestamp
                 writer.writerow({'subject': self.subject, 'visit': self.visit, 'annotation_id': row['id'],
-                                 'label': row['label'], 'part': part, 'start': Timestamp(start_ns).isoformat(),
-                                 'end': Timestamp(end_ns).isoformat(), 'start_sample': a, 'stop_sample': b,
+                                 'label': row['label'], 'part': part, 'start': Timestamp(start_ns, tz='UTC').isoformat(),
+                                 'end': Timestamp(end_ns, tz='UTC').isoformat(), 'start_sample': a, 'stop_sample': b,
                                  'duration_seconds': (b-a)/self.cache.fs,
                                  'reviewer': self.safe_text(record.get('reviewed_by',{}).get(row['id'],record['reviewer'])),
                                  'notes': self.safe_text(row['notes']),
-                                 'diary_start': Timestamp(source['start_ns']).isoformat() if source else '',
-                                 'diary_end': Timestamp(source['end_ns']).isoformat() if source else '',
+                                 'diary_start': Timestamp(source['start_ns'], tz='UTC').isoformat() if source else '',
+                                 'diary_end': Timestamp(source['end_ns'], tz='UTC').isoformat() if source else '',
                                  'raw_input_identity': self.cache.meta['input_identity']})
         return stream.getvalue()
 

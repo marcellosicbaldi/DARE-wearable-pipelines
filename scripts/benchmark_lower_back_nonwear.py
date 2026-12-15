@@ -269,8 +269,8 @@ def reference(session, cache, folder=None):
         for r in rows:
             a, b = r["start_sample"], r["stop_sample"]
             exported.append({"annotation_id": r["id"], "start_sample": a, "stop_sample": b,
-                "start": pd.Timestamp(cache.boundary_ns(a)).isoformat(),
-                "end": pd.Timestamp(cache.boundary_ns(b, "end")).isoformat(),
+                "start": pd.Timestamp(cache.boundary_ns(a), tz="UTC").isoformat(),
+                "end": pd.Timestamp(cache.boundary_ns(b, "end"), tz="UTC").isoformat(),
                 "observed_seconds": (b-a)/cache.fs,
                 "elapsed_seconds": (cache.boundary_ns(b, "end")-cache.boundary_ns(a))/1e9,
                 "observed_parts": len(split_bounds([[a, b]], cache.meta["segments"]))})
@@ -282,7 +282,7 @@ def reference(session, cache, folder=None):
                     left, right = cache.boundary_ns(stop, "end"), cache.boundary_ns(first)
                     count = round((right-left)/1e9*cache.fs)
                     for t in left + np.arange(count, dtype=np.int64) * (right-left) // count:
-                        gaps.append({"annotation_id": target["id"], "timestamp": pd.Timestamp(t).isoformat(),
+                        gaps.append({"annotation_id": target["id"], "timestamp": pd.Timestamp(t, tz="UTC").isoformat(),
                                      "reference_label": "nonwear", "observed": False, "scorable": False})
         pd.DataFrame(gaps, columns=["annotation_id", "timestamp", "reference_label", "observed", "scorable"]).to_csv(
             folder / "reference_gap_timestamps.csv", index=False)
@@ -290,12 +290,14 @@ def reference(session, cache, folder=None):
 
 
 def periods(times):
+    from dare_wearables.common.time import instant
     day, night = [], []
-    first, last = pd.Timestamp(times[0]), pd.Timestamp(times[-1])
-    for date in pd.date_range(first.normalize(), last.normalize(), freq="D"):
+    first, last = (pd.Timestamp(t, tz="UTC").tz_convert("Europe/Rome") for t in (times[0], times[-1]))
+    for date in pd.date_range(first.date(), last.date(), freq="D"):
         for a, b, target in ((date, date+pd.Timedelta(hours=8), night),
                               (date+pd.Timedelta(hours=8), date+pd.Timedelta(hours=22), day),
                               (date+pd.Timedelta(hours=22), date+pd.Timedelta(days=1), night)):
+            a, b = (instant(t, naive_zone="Europe/Rome", role="benchmark calendar boundary") for t in (a, b))
             left, right = np.searchsorted(times, [a.value, b.value])
             if right > left:
                 target.append((left, right))
@@ -363,8 +365,8 @@ def event_metrics(predicted, truth, rows, cache):
 
 def frame_bounds(bounds, cache):
     return pd.DataFrame([{"start_sample": int(a), "stop_sample": int(b),
-        "start": pd.Timestamp(cache.boundary_ns(int(a))).isoformat(),
-        "end": pd.Timestamp(cache.boundary_ns(int(b), "end")).isoformat(),
+        "start": pd.Timestamp(cache.boundary_ns(int(a)), tz="UTC").isoformat(),
+        "end": pd.Timestamp(cache.boundary_ns(int(b), "end"), tz="UTC").isoformat(),
         "observed_seconds": (b-a)/cache.fs} for a, b in bounds],
         columns=["start_sample", "stop_sample", "start", "end", "observed_seconds"])
 
@@ -389,7 +391,7 @@ def process_subject(item, run, declared):
     segments = np.asarray(cache.meta["segments"], dtype=int)
     scope = periods(cache.times)
     print(f"{item['subject']}: calibration ({n/fs/3600:.1f} observed hours)", flush=True)
-    raw = pl.DataFrame({"ts": cache.times.view("datetime64[ns]"),
+    raw = pl.DataFrame({"ts": pl.Series(cache.times).cast(pl.Datetime("ns", "UTC")),
                         **{name: cache.values[:, i] for i, name in enumerate("xyz")}})
     calibration = autocalibrate(raw, apply=False)
     params = calibration["params"]
@@ -428,7 +430,7 @@ def process_subject(item, run, declared):
     print(f"{item['subject']}: legacy reference", flush=True)
     legacy = []
     for first, stop in segments:
-        frame = pl.DataFrame({"ts": cache.times[first:stop].view("datetime64[ns]"),
+        frame = pl.DataFrame({"ts": pl.Series(cache.times[first:stop]).cast(pl.Datetime("ns", "UTC")),
                               **{name: axes[i][first:stop] for i, name in enumerate("xyz")}})
         result = vanhees2013(frame, freq=fs, quiet=True, return_debug=True)
         flags = result.window_df["is_final_nonwear"].to_numpy() if len(result.window_df) else np.empty(0, dtype=bool)
@@ -438,7 +440,7 @@ def process_subject(item, run, declared):
     gc.collect()
     evidence = {0: np.empty((0, 2), dtype=np.int64)}
     gyro = pd.DataFrame({name: cache.values[:, i+3] for i, name in enumerate(("gx", "gy", "gz"))},
-                        index=pd.DatetimeIndex(cache.times.view("datetime64[ns]")), copy=False)
+                        index=pd.to_datetime(cache.times, utc=True), copy=False)
     for window in (30, 60):
         print(f"{item['subject']}: gyro {window}-second windows", flush=True)
         result = analyze_gyro(gyro, fs, window_seconds=window, overlap=.5, settings=RespirationSettings(),

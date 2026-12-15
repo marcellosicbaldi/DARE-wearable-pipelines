@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Adopt the McRoberts study policy of Italian time at setup, then a fixed
+  per-recording offset. Prefer source-bound setup manifests, explicitly audit
+  recording-start proxies, preserve strict/quarantine checks and reject invalid
+  setup anchors. Keep bounded reads on the original setup offset, protect legacy
+  output roots and invalidate caches/frozen runs when setup manifests change.
+  Align annotation diaries with UTC signals and retain offsets in saved labels.
+  Prepare the integrated pipeline on updated main with separate review commits;
+  keep source checkouts and private/executed notebooks intact.
+
 - Add a user-run Empatica follow-up notebook and explicit-selection runner for
   reconstructed inputs: full-recording pilots, shared sleep/circadian/activity,
   heart rate, HRV from new SPTs, subset exports and separate optional model runs.
@@ -13,8 +22,8 @@
 - Establish `utc-acquisition-v1` before analysis across Empatica and McRoberts.
   Reconstruct native Empatica streams from UTC microsecond acquisition anchors,
   audit file offsets and exact/conflicting duplicates, and exclude unresolved
-  overlapping support without interpolation. Require verified McRoberts clock
-  evidence while preserving strict/quarantine packet handling. Keep Rome calendar
+  overlapping support without interpolation. Support explicit McRoberts clock
+  conventions while preserving strict/quarantine packet handling. Keep Rome calendar
   semantics, 23/25-hour days, elapsed 168-hour caps, UTC predictions, unknown-time
   audits and timestamp-policy cache isolation. Add read-only audits, selected
   reconstruction commands and DST/gap/restart regressions. Historical inputs and

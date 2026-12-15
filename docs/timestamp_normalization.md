@@ -56,7 +56,7 @@ frequencies, skipped streams, offset diagnostics, duplicate decisions and policy
 and `time_invalid_intervals.csv` for excluded support. Genuine source gaps are
 preserved in the indices/anchor ledger and downstream gap audits.
 
-## McRoberts evidence and uncertainty
+## McRoberts study clock policy
 
 The [manufacturer's MoveMonitor manual](https://www.mcroberts.nl/movemonitor-user-manual)
 describes DP7 setup and recording start but does not establish a UTC/local/fixed
@@ -67,13 +67,26 @@ encode calendar fields, fractional seconds, signed sample-index offsets, samplin
 rate modifiers and sequence counters. The examined OMX metadata contains no
 usable timezone evidence. A CWA-specific field must not be attributed to OMX.
 
-Consequently, McRoberts defaults to `clock_basis = "unresolved"` and reports
-uncertainty before calibration or alignment. Monotonicity, nominal 100 Hz cadence,
-or a one-hour jump cannot establish the absolute clock convention. Obtain a
-recording-specific setup/export clock log, independent UTC anchor, or vendor
-confirmation before choosing a basis. Do not copy an Empatica correction.
+The accepted study policy is **Italian time at setup, then a fixed device-clock
+offset**. McRoberts now defaults to `clock_basis = "italian_setup_fixed"`.
+This is a documented study assumption, not a manufacturer-confirmed clock fact.
+The offset is chosen once per recording: +60 minutes for a winter setup or +120
+for a summer setup. All samples, both sensor streams and quality-event intervals
+are converted to aware UTC using that constant offset before alignment and
+calibration. Rome conversion then produces the spring skip and both autumn
+occurrences naturally. Counter resets do not themselves select a new offset.
 
-The permitted evidence-backed bases are `utc`, `fixed_offset` (signed minutes
+A recording-specific setup manifest is preferred, especially for scheduled
+starts across DST. Without one, `allow_recording_start_proxy = true` explicitly
+uses the first sensor sample of the **whole file**, including for bounded reads
+after DST. Provenance records the proxy, source identity, original packet,
+checksum, setup instant, chosen offset and `basis_status = "assumed_study_policy"`.
+Using recording start as a proxy additionally assumes setup and first sample
+occurred in the same Rome UTC-offset period; this is also recorded in provenance.
+Ambiguous/nonexistent setup proxies, year-2000 resets and invalid initial packets
+reject processing. They are never shifted or skipped to find a convenient anchor.
+
+The other permitted evidence-backed bases are `utc`, `fixed_offset` (signed minutes
 east of UTC), and `europe_rome_wall`. The latter strictly rejects ambiguous or
 nonexistent times; it cannot resolve an autumn fold by inference. A fixed-offset
 clock remains fixed across DST. No drift correction or line fit is applied.
@@ -88,18 +101,41 @@ The strict duplicate default remains rejection. Explicit `exclude_conflicts`
 can classify nondecreasing repeated instants per stream after a clock is verified;
 backward packet sequences still reject rather than being sorted away.
 
-For a verified recording, set the following in a **private** cohort configuration:
+Set the study policy in a **private** cohort configuration (both cohorts use the
+same reader):
 
 ```toml
 [lower_back.timestamps]
 policy = "quarantine_bad_anchors" # only when that recovery policy is appropriate
-clock_basis = "fixed_offset"
-utc_offset_minutes = 60          # example only; supply verified recording evidence
-clock_evidence = "Reference to the deployment clock log for this recording"
+clock_basis = "italian_setup_fixed"
+allow_recording_start_proxy = true
+# setup_manifest = "/absolute/path/to/new_clock_audit/setup_manifest.json"
 duplicate_policy = "reject"
 ```
 
-Do not apply one recording's evidence to an entire cohort without verification.
+To require actual setup metadata, set `allow_recording_start_proxy = false` and
+supply a manifest. A supplied manifest must contain every requested source;
+missing entries do not fall back to proxies. Entries bind absolute source paths,
+size and modification time, with optional full-file SHA-256. A reserved
+`setup_source = "recording_start_proxy"` remains a proxy even inside a manifest.
+Setup times must precede the recording; aware setup instants can resolve a fold.
+An explicit `clock_basis = "unresolved"` remains available to reject unknown clocks.
+
+Generate a read-only inventory for an explicit source selection:
+
+```bash
+python scripts/inspect_mcroberts_clock.py \
+  --sources /absolute/path/to/first.OMX /absolute/path/to/second.OMX \
+  --output /absolute/path/to/new_clock_audit
+```
+
+This reads initial packet headers only and writes a setup manifest plus failures.
+It performs no signal analysis. `--setup-manifest` supplies known setup times;
+`--require-setup` disables proxies; `--hash-sources` adds full-source SHA-256.
+The JSON shape is `{"schema": 1, "recordings": [...]}`. Each entry requires
+`source`, `size_bytes`, `mtime_ns`, `setup_time` (ISO, naive Rome or aware) and a
+nonempty `setup_source`. Optional `source_sha256` is checked when supplied.
+Do not label a recording-start proxy as a measured setup time.
 
 ## Read-only audit and selected reconstruction
 
@@ -147,8 +183,8 @@ a private JSON clock manifest, tied to the exact source SHA-256:
   "source_sha256": "REPLACE_WITH_SOURCE_SHA256",
   "timestamps": {
     "policy": "strict",
-    "clock_basis": "utc",
-    "clock_evidence": "REPLACE_WITH_VERIFIED_RECORDING_CLOCK_EVIDENCE",
+    "clock_basis": "italian_setup_fixed",
+    "allow_recording_start_proxy": true,
     "duplicate_policy": "reject"
   }
 }
@@ -163,8 +199,8 @@ python scripts/reprocess_timestamps.py omx \
 ```
 
 This writes bounded aligned UTC observations and provenance, not full-recording
-gait/nonwear results. Unresolved clocks fail explicitly. Manufacturer/deployment
-evidence remains necessary for patient McRoberts absolute timing.
+gait/nonwear results. The accepted clock assumption and any proxy remain explicit
+in output provenance. Unresolved clocks and invalid setup anchors still fail.
 
 ## Caches, outputs and regeneration
 
@@ -173,10 +209,16 @@ also identify raw files and conversion settings. A matching policy/input signatu
 is required to reuse normalized Parquets. Legacy conversion outputs are immutable
 even with `overwrite=True`; choose a new versioned root. No command above changes
 raw files or existing completed outputs.
+McRoberts production runs also require a fresh output root or a matching
+`.mcroberts_clock_policy.json` owner record. Existing unowned silver roots are
+rejected before analysis. Setup-manifest contents (not just their path) enter
+nonwear signatures, annotation caches and frozen full-run plans; a changed
+manifest requires a new output root/run. Annotation caches use aware UTC and
+Roman diary interpretation, and reject old naive caches.
 
 Use new silver and analysis roots. Rebuild calibration, alignment, nonwear, sleep
 guiders/classifiers and predictions, circadian/activity, HR/HRV, lower-back
-posture/TIB/gait (after its clock is verified), daily/cohort aggregates and
+posture/TIB/gait under the selected clock policy, daily/cohort aggregates and
 cross-device joins for affected or unverified inputs. Old prediction labels cannot
 in general be repaired with one timestamp shift. Calendar-dependent outputs may
 change even where sample instants were already correct. Existing completed results
@@ -187,3 +229,17 @@ round trips, strict diary interpretation, native cadence and independent starts,
 duplicates/overlaps, real gaps, restarts, stream alignment, unknown support,
 calendar boundaries, elapsed protocol limits and cache invalidation. Representative
 validation should precede any full cohort rerun; these commands never launch one.
+
+## Production integration
+
+Prepare the release in a separate `codex/timestamp-production` worktree based on
+freshly fetched main. Preserve source, SleepNet and DST checkouts, including
+executed/private notebooks. Review commits distinguish ingestion/resampling,
+SleepNet, optional wav2sleep, cardiac support, dependency metadata, the shared
+UTC migration and selected Empatica orchestration. The shared UTC change touches
+these consumers, so those commit boundaries are not independent release tags.
+Merge the compatible stack only after representative end-to-end validation.
+Portable notebook templates and example configurations belong in Git; private
+configurations, source data, executed review notebooks and validation results do
+not. Reprocessing and switching production data roots are separate from a code
+merge. A code integration does not promote subset aggregates to cohort results.

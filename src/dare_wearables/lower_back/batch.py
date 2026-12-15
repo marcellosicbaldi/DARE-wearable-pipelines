@@ -24,6 +24,7 @@ import pandas as pd
 from dare_wearables.common.output_state import _digest, signature
 from dare_wearables.lower_back.annotation.data import atomic_json
 from dare_wearables.lower_back.io.timestamp_quality import TimestampOptions
+from dare_wearables.lower_back.io.clock import clock_configuration
 from dare_wearables.lower_back.nonwear.ggir2023 import NonwearOptions
 from dare_wearables.lower_back.nonwear.respiration import RespirationOptions, RespirationSettings
 from dare_wearables.lower_back.orientation import OrientationOptions
@@ -149,6 +150,7 @@ def prepare(config):
     run.mkdir(parents=True, exist_ok=False)
     plan = {"schema": 1, "created_at_utc": datetime.now(timezone.utc).isoformat(),
             "config": json.loads(json.dumps(asdict(config), default=str)),
+            "clock_configuration": clock_configuration(config.timestamps),
             "recordings": records, "sources": source_hashes(), "dependencies": dependencies(),
             "python": list(sys.version_info[:3]), "git": _git_state(),
             "metadata_identity": signature({}, [config.redcap_csv]), "metadata_sha256": _digest(config.redcap_csv),
@@ -174,6 +176,8 @@ def _plan(run):
         raise ValueError("Processing code or environment changed; restore the frozen revision or create a new run.")
     config = _decode(plan["config"])
     _validate(config)
+    if plan.get("clock_configuration") != clock_configuration(config.timestamps):
+        raise ValueError("Clock policy or setup manifest changed; create a new run.")
     if signature({}, [config.redcap_csv]) != plan["metadata_identity"] or _digest(config.redcap_csv) != plan["metadata_sha256"]:
         raise ValueError("REDCap metadata changed after inventory.")
     return plan, config

@@ -99,6 +99,17 @@ class FullBatchTests(unittest.TestCase):
             self.assertEqual(records[0]['status'],'skipped')
             with self.assertRaises(ValueError):batch.prepare(replace(config,silver_root=config.bronze_root/'out'))
 
+    def test_setup_manifest_content_change_rejects_frozen_run(self):
+        from dare_wearables.lower_back.io.timestamp_quality import TimestampOptions
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);config=self.config(root)
+            manifest=root/'setups.json';manifest.write_text('{"schema":1,"recordings":[]}')
+            config=replace(config,timestamps=TimestampOptions(setup_manifest=str(manifest)))
+            run=batch.prepare(config)
+            manifest.write_text('{"schema":1,"recordings":[],"changed":true}')
+            with self.assertRaisesRegex(ValueError,'Clock policy or setup manifest changed'):
+                batch._plan(run)
+
 
 if __name__=='__main__':
     unittest.main()

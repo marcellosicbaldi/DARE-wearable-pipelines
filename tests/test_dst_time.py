@@ -191,13 +191,13 @@ class DSTTimeTests(unittest.TestCase):
             self.assertEqual(tib.day_start.iloc[0].tz_convert("Europe/Rome").hour,12)
             self.assertEqual(str(tib.tib_start.dt.tz),"UTC")
 
-    def test_mcroberts_requires_evidence_and_never_borrows_empatica_offset(self):
+    def test_explicit_unresolved_mcroberts_clock_still_rejects(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/"raw.OMX"
             payload=packet(b"a",0)+packet(b"g",0)
             path.write_bytes(payload)
             with self.assertRaises(UncertainTimeError):
-                read_dp7_as_dataframe_fast(path,verbose=0)
+                read_dp7_as_dataframe_fast(path,verbose=0,timestamps=TimestampOptions(clock_basis='unresolved'))
             frame=read_dp7_as_dataframe_fast(path,verbose=0,timestamps=TimestampOptions(**FIXTURE_CLOCK))
             self.assertEqual(str(frame.datetime.dt.tz),"UTC")
             self.assertEqual(frame.datetime.iloc[0],pd.Timestamp("2024-01-01T00:00Z"))

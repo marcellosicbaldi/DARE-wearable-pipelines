@@ -24,22 +24,33 @@ HEADER = np.dtype({
 @dataclass(frozen=True)
 class TimestampOptions:
     policy: str = "strict"
-    clock_basis: str = "unresolved"
+    clock_basis: str = "italian_setup_fixed"
     utc_offset_minutes: int | None = None
     clock_evidence: str | None = None
     duplicate_policy: str = "reject"
+    setup_manifest: str | None = None
+    allow_recording_start_proxy: bool = True
 
     def validate(self):
         if self.policy not in ("strict", POLICY):
             raise ValueError(f"timestamps.policy must be 'strict' or '{POLICY}'.")
-        if self.clock_basis not in ("unresolved", "utc", "fixed_offset", "europe_rome_wall"):
+        if self.clock_basis not in ("unresolved", "utc", "fixed_offset", "europe_rome_wall", "italian_setup_fixed"):
             raise ValueError("Unknown McRoberts clock_basis.")
         if self.duplicate_policy not in ("reject", "exclude_conflicts"):
             raise ValueError("duplicate_policy must be reject or exclude_conflicts.")
-        if self.clock_basis != "unresolved" and not self.clock_evidence:
+        if self.clock_basis not in ("unresolved", "italian_setup_fixed") and not self.clock_evidence:
             raise ValueError("A resolved McRoberts clock needs recording-specific clock_evidence.")
         if self.clock_basis == "fixed_offset" and self.utc_offset_minutes is None:
             raise ValueError("fixed_offset requires utc_offset_minutes.")
+        if not isinstance(self.allow_recording_start_proxy, bool):
+            raise ValueError("allow_recording_start_proxy must be boolean.")
+        if self.clock_basis == "italian_setup_fixed" and self.utc_offset_minutes is not None:
+            raise ValueError("italian_setup_fixed derives a per-recording offset; use fixed_offset for an explicit offset.")
+        if self.setup_manifest is not None:
+            if self.clock_basis != "italian_setup_fixed":
+                raise ValueError("setup_manifest requires italian_setup_fixed.")
+            if not isinstance(self.setup_manifest, str) or not Path(self.setup_manifest).is_absolute():
+                raise ValueError("setup_manifest must be an absolute path.")
         if self.utc_offset_minutes is not None and (
                 isinstance(self.utc_offset_minutes, bool) or not -840 <= self.utc_offset_minutes <= 840):
             raise ValueError("Invalid utc_offset_minutes.")
@@ -47,7 +58,8 @@ class TimestampOptions:
     @classmethod
     def from_mapping(cls, values=None):
         values = dict(values or {})
-        allowed = {"policy", "clock_basis", "utc_offset_minutes", "clock_evidence", "duplicate_policy"}
+        allowed = {"policy", "clock_basis", "utc_offset_minutes", "clock_evidence", "duplicate_policy",
+                   "setup_manifest", "allow_recording_start_proxy"}
         if values.keys() - allowed:
             raise ValueError(f"Unknown timestamp options: {sorted(values.keys() - allowed)}")
         result = cls(**values)

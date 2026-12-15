@@ -31,6 +31,7 @@ def source_hashes():
                Path(__file__).with_name("vanhees2013.py"), Path(__file__).with_name("assessment.py"),
                Path(__file__).with_name("ggir2023.py"), Path(timestamp_quality.__file__)]
     modules.append(Path(__file__).with_name("minute_grid.py"))
+    modules.append(Path(mcroberts_loader.__file__).with_name("clock.py"))
     return {str(path.name): _digest(path) for path in modules}
 
 
@@ -52,9 +53,11 @@ def audit_signature(source, options, nonwear=None, timestamps=None, *, protocol_
     timestamps.validate()
     if protocol_hours is not None and (isinstance(protocol_hours, bool) or not np.isfinite(protocol_hours) or not 0 < protocol_hours <= 168):
         raise ValueError("protocol_hours must be in (0, 168], or None for the historical sample cap.")
+    from dare_wearables.lower_back.io.clock import clock_configuration
     parameters = {"method": "accelerometer_plus_gyro_respiration_v4", "options": asdict(options),
                   "baseline_detector": detector_provenance(nonwear),
                   "timestamps": asdict(timestamps),
+                  "clock_configuration": clock_configuration(timestamps),
                   "protocol_hours": protocol_hours,
                   "input": {"path": str(source), "size_bytes": stat.st_size,
                             "mtime_ns": stat.st_mtime_ns},

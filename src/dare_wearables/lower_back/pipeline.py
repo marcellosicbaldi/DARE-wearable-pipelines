@@ -18,6 +18,7 @@ from dare_wearables.lower_back.posture.lying_functions import (
 from dare_wearables.lower_back.preprocessing import preprocess_lowerback_file
 from dare_wearables.lower_back.utils.bool_to_bouts import bool_to_bouts
 from dare_wearables.lower_back.io.timestamp_quality import TimestampOptions, write_quality
+from dare_wearables.lower_back.io.clock import protect_output_root
 from dare_wearables.lower_back.orientation import (
     OrientationOptions, annotate_tib_orientation, correct_belt_inversion, write_orientation_qc,
 )
@@ -269,6 +270,7 @@ def main(
                 continue
 
             print(f"Processing {filepath}: {size / (1024 * 1024):.2f} MB")
+            protect_output_root(silver_root, timestamps or TimestampOptions(), bronze_root=bronze_root)
 
             kwargs = {"respiration": respiration} if respiration is not None else {}
             if protocol_hours is not None:

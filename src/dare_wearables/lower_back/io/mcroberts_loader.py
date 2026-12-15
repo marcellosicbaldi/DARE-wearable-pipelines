@@ -3,6 +3,7 @@ import struct
 import numpy as np
 import pandas as pd
 from .timestamp_quality import TimestampOptions, quarantine_plan
+from .clock import resolve_recording_clock, clock_configuration
 from dare_wearables.common.output_state import signature
 from dare_wearables.common.time import TIME_POLICY, device_clock_to_utc, resolve_duplicates
 
@@ -51,6 +52,8 @@ def read_dp7_as_dataframe_fast(filename, acc_sens=8, gyro_sens=500, verbose=1, *
                               packet_start=0, packet_limit=None):
     timestamps = timestamps or TimestampOptions()
     timestamps.validate()
+    requested_timestamps = timestamps
+    timestamps, clock_resolution = resolve_recording_clock(filename, timestamps)
     if packet_start < 0 or (packet_limit is not None and packet_limit <= 0):
         raise ValueError("Packet start must be nonnegative and limit must be positive.")
     drop_packets, quality = (quarantine_plan(filename) if timestamps.policy != "strict" else
@@ -161,6 +164,9 @@ def read_dp7_as_dataframe_fast(filename, acc_sens=8, gyro_sens=500, verbose=1, *
     quality["clock_basis"] = timestamps.clock_basis
     quality["utc_offset_minutes"] = timestamps.utc_offset_minutes
     quality["clock_evidence"] = timestamps.clock_evidence
+    quality["clock_resolution"] = clock_resolution
+    if clock_configuration(requested_timestamps) != clock_resolution["configuration"]:
+        raise ValueError("Clock configuration changed during reading.")
     quality["bounded_packet_read"] = {"start": packet_start, "stop": stop}
     # Quarter-period tolerance accommodates timestamp quantization, without
     # attaching a sample from an adjacent sample interval or a missing packet.

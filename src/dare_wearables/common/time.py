@@ -188,7 +188,7 @@ def exclude_phase_overlaps(chunks, ledger):
 
 
 def device_clock_to_utc(values, *, basis, offset_minutes=None, evidence=None):
-    """Interpret a verified device clock without inferring its convention."""
+    """Interpret an explicitly selected device clock without DST inference."""
     index = pd.DatetimeIndex(values)
     if index.tz is not None:
         return utc_index(index)
