@@ -213,7 +213,7 @@ It replaces the previous gait-only `== 0` mask.
 | `median_hr_day` | `hr_n_valid_days` |
 | `median_hr_night` | `hr_n_valid_nights` |
 | `hr_dip_pct` | `hr_dip_n_valid_pairs` |
-| HRV measurements and window summaries | `hrv_n_valid_nights` |
+| HRV measurements and historical window summaries | `hrv_n_valid_nights` |
 | Each of `hrv_rmssd`, `hrv_sdnn`, `hrv_mean_hr`, `hrv_PIP` | Additionally, its own `hrv_<metric>_n_valid_nights` |
 | Activity intensity | `activity_n_valid_days` |
 
@@ -239,7 +239,8 @@ guider and derived-SPT coverage are retained in the nightly QC export. Ravenna
 keeps its existing nightly eligibility policy. See
 [sleep coverage details](aggregation_thresholds_and_nonwear.md#sleep).
 
-The HR aggregation now counts nonmissing estimates after its existing filtering,
+The HR aggregation now counts nonmissing estimates after filtering and requiring
+at least **30 usable minutes AND 50% coverage** in each full day/night period,
 once per `night_id`. The daytime count refers to available daytime periods
 between sleep windows on consecutive local noon-to-noon night dates, with a
 strictly positive interval shorter than 24 hours. Selected night IDs are
@@ -248,8 +249,11 @@ within one night, overlapping windows and intervals of 24 hours or longer
 cannot contribute daytime HR or dip. The first night has no preceding daytime
 estimate. Rejected candidate intervals remain in the returned nightly audit
 with `day_period_status`; nocturnal HR is computed independently. The dip count
-requires an available paired day/night estimate.
-No new daily wear-hour or within-night duration threshold is introduced for HR.
+requires both day and night to pass these support criteria. These are
+provisional study thresholds, configurable in aggregation. Support uses the
+union of post-filter two-second HR output cells and never fills gaps.
+Participant minimum/median minutes and fractions describe contributing
+periods; rejection counts and the saved nightly audit expose excluded periods.
 
 The HRV aggregation now counts distinct nights with at least one retained
 physiological metric, excluding nights whose measurements were all filtered
@@ -257,6 +261,12 @@ out. It also counts contributing nights separately for each metric. Multiple
 windows on the same night count once. A participant with three SDNN nights
 but only two RMSSD nights retains SDNN and has RMSSD set to NaN.
 HR and HRV standalone exports also apply their respective minimums.
+Production HRV adds retained-minute, coverage and interpolation diagnostics,
+without imposing an additional HRV coverage or interpolation threshold.
+The support QC fields in both domains survive the three-period mask. Historical
+Ravenna exports without these new fields remain missing after schema alignment;
+they do not acquire BO support values or undergo a new period-level check from
+participant-only summaries.
 
 The final assembly retains all QC counts, including `gait_n_days`,
 `gait_n_valid_days`, `gait_mean_valid_hours`, each sleep guider's night count,
@@ -270,6 +280,28 @@ it does not reconstruct bout support from those participant-level tables.
 Refresh GP gait aggregation first to calculate the supported quality averages.
 The existing `valid_hours > 16` definition is retained. Metric-specific support
 counts and the daily audit record the reasons for the new quality exclusions.
+
+For updated cardio support, rerun sensor aggregation before final cohort
+assembly. Reusing an old overall export will reuse its old cardio columns.
+Supply the production HRV silver root separately when needed:
+
+```bash
+gp-aggregate-all --silver-root /path/to/sensor/silver \
+  --hrv-silver-root /path/to/silver_hrv_acc_sqa/production \
+  --gait-redcap-csv /path/to/Bologna/fallspredict_data.csv \
+  --hr-min-usable-minutes 30 --hr-min-coverage-fraction 0.5 \
+  --sleep-method both --output-dir /path/to/refreshed/aggregation
+```
+
+`--gait-redcap-csv` supplies the original clinical metadata for gait support
+without adding clinical columns to the sensor table. Use it when that table
+will subsequently enter final cohort assembly; `--redcap-csv` instead merges
+clinical columns now and should not be used for that intermediate sensor-only
+export. Keep the study's existing tracker and sleep/gait options in the full
+study command. Raw cardio signal extraction does not need rerunning.
+Overall aggregation saves HR and HRV nightly support audits alongside its
+mean/median sleep exports. Final cohort assembly retains the new participant
+QC columns automatically. See [cardio support definitions](aggregation_thresholds_and_nonwear.md#cardio).
 
 Missing counts are not converted to zero. If measurements are populated but
 their required count is missing or unreadable, assembly stops with an explicit

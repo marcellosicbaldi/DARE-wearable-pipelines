@@ -103,6 +103,13 @@ five-minute windows never count the same time twice for coverage.
 median across nightly medians. Each metric requires at least three valid nights;
 counts remain visible if a summary is masked. No nonpositive-value or
 median ±3-IQR trimming is applied in these new summaries. Zero RMSSD is retained.
+Production aggregation also exports minimum/median unique retained minutes,
+SPT coverage fractions and window counts across contributing nights, total
+unique retained minutes, the median of nightly window-median interpolation
+fractions, and the maximum accepted-window interpolation fraction. QC survives
+the participant minimum. Interpolation summaries describe overlapping windows,
+not distinct IBIs, and impose no new rejection rule. See the
+[field definitions](aggregation_thresholds_and_nonwear.md#hrv-support-calculation-and-exports).
 Production `gp-aggregate-hrv` and `gp-aggregate-all` use the same primary
 statistic: mean accepted window values within each night, then median nightly
 means across at least three valid nights per metric. One accepted window is
@@ -122,6 +129,12 @@ The separate manual sleep/circadian policy remains available. The deprecated
 `manual_exclusions.rmssd_sdnn_ids` configuration key is ignored, even when an
 archived file still contains IDs. HRV exclusion flags remain zero for schema
 compatibility.
+
+Both standalone and overall writers save `hrv_<visit>_support_nightly.csv` for
+contributing nights. The aggregation loader reads saved window timestamps,
+interpolation fractions and the SPT bounds in `hrv_nightly_summary.csv`; missing
+or inconsistent support evidence fails explicitly. Existing ACC+SQA production
+outputs can be reaggregated without running raw PPG or the SQA model again.
 
 `hrv_provenance.json` records parameters, source identity, implementation and
 model hashes, library versions and exclusion counts. The completion manifest

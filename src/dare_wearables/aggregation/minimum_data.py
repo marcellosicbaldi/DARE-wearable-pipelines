@@ -12,6 +12,7 @@ import pandas as pd
 from dare_wearables.redcap.schema import NON_SENSOR_COLUMNS
 from dare_wearables.aggregation.gait_support import SUPPORT_SUFFIXES, SUPPORT_RULE_COLUMN
 from dare_wearables.aggregation.sleep_selection import add_prioritized_sleep
+from dare_wearables.aggregation.cardio_support import HRV_SUPPORT_COLUMNS
 
 
 MIN_VALID_OBSERVATIONS = 3
@@ -75,6 +76,7 @@ def apply_minimum_observations(frame: pd.DataFrame) -> pd.DataFrame:
     # The total HRV count describes nights with any retained metric. Each
     # physiological metric additionally needs three nights of its own data.
     hrv_qc = {"hrv_n_valid_nights", "hrv_n_windows"}
+    hrv_qc.update(HRV_SUPPORT_COLUMNS)
     hrv_qc.update(f"hrv_{metric}_n_valid_nights" for metric in HRV_METRICS)
     _mask_measurements(out, [c for c in out if c.startswith("hrv_") and c not in hrv_qc],
                        "hrv_n_valid_nights")

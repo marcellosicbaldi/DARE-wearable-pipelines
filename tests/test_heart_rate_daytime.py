@@ -25,7 +25,7 @@ class HeartRateDaytimeTests(unittest.TestCase):
         sleep.insert(0, "night_id", np.arange(1, len(sleep) + 1))
         # Deliberately use IDs with no gaps, as the real selector does even
         # when a calendar night is missing. Include HR during that missing night.
-        index = pd.date_range(sleep.spt_start.min(), sleep.spt_end.max(), freq="15min")
+        index = pd.date_range(sleep.spt_start.min(), sleep.spt_end.max(), freq="2s")
         hr = pd.DataFrame({"hr": 80.0}, index=index)
         for row in sleep.itertuples(index=False):
             hr.loc[(index >= row.spt_start) & (index <= row.spt_end), "hr"] = 60.0

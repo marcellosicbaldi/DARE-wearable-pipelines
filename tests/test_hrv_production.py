@@ -14,10 +14,16 @@ from dare_wearables.wrist.heart_rate_variability.config import HRVConfig, DEFAUL
 
 class ProductionHRVTests(unittest.TestCase):
     def windows(self):
-        return pd.DataFrame({"subject": ["900001"] * 5, "day": [1, 1, 1, 2, 3],
+        frame = pd.DataFrame({"subject": ["900001"] * 5, "day": [1, 1, 1, 2, 3],
                              "rmssd": [0., 10., 500., 10., 20.], "sdnn": [0., 20., 1000., 20., 40.],
                              "mean_hr": [60.] * 5, "PIP": [0.] * 5, "window_length_s": [300.] * 5,
                              "retained": [True] * 5, "quality_pass": [True] * 5, "metrics_valid": [True] * 5})
+        frame["spt_start"] = pd.Timestamp("2024-01-01", tz="UTC") + pd.to_timedelta(frame.day - 1, unit="D")
+        frame["spt_end"] = frame.spt_start + pd.Timedelta(hours=1)
+        frame["window_start"] = frame.spt_start + pd.to_timedelta(frame.groupby("day").cumcount(), unit="min")
+        frame["window_end"] = frame.window_start + pd.Timedelta(minutes=5)
+        frame["interpolated_fraction"] = [0., .1, .2, .3, .4]
+        return frame
 
     def test_nightly_means_preserve_zero_and_extremes_before_participant_median(self):
         raw = self.windows()
