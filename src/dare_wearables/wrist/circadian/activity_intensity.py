@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
+from dare_wearables.common.time import parse_times, LOCAL_ZONE, local_day_bounds
 
 from dare_wearables.wrist.circadian.metrics import (
     detect_nonwear_intervals,
@@ -30,24 +31,7 @@ def _normalize_subject_token(value: object) -> str:
 
 
 def _coerce_to_timezone(series: pd.Series, timezone: str) -> pd.Series:
-    ts = pd.to_datetime(series, errors="coerce")
-    if getattr(ts.dt, "tz", None) is None:
-        tz = ZoneInfo(timezone)
-        try:
-            return ts.dt.tz_localize(
-                tz,
-                ambiguous="infer",
-                nonexistent=pd.Timedelta(hours=1),
-            )
-        except Exception as exc:
-            if exc.__class__.__name__ != "AmbiguousTimeError":
-                raise
-            return ts.dt.tz_localize(
-                tz,
-                ambiguous=False,
-                nonexistent=pd.Timedelta(hours=1),
-            )
-    return ts.dt.tz_convert(ZoneInfo(timezone))
+    return parse_times(series, naive_zone=timezone, role="activity/diary timestamp")
 
 
 def _resolve_subject_directory(raw_root: str | Path, subject: str) -> Path:
@@ -269,11 +253,12 @@ def build_epoch_table(calibrated_df,
             mask = (epoch_start < row.end) & (epoch_end > row.start)
             epoch_df.loc[mask, "invalid"] = True
 
-    shifted = epoch_df.index - pd.to_timedelta(dayborder_hours, unit="h")
+    shifted = epoch_df.index.tz_convert(timezone).tz_localize(None) - pd.to_timedelta(dayborder_hours, unit="h")
     seconds_of_day = shifted.hour * 3600 + shifted.minute * 60 + shifted.second
     epoch_df["analysis_date"] = shifted.date
     epoch_df["epoch_of_day"] = (seconds_of_day // int(epoch_seconds)).astype(int)
     epoch_df["clock_hour"] = shifted.hour + shifted.minute / 60.0 + shifted.second / 3600.0
+    epoch_df.attrs.update(dayborder_hours=dayborder_hours, timezone=timezone)
 
     return epoch_df
 
@@ -302,7 +287,12 @@ def summarize_epoch_days(epoch_df: pd.DataFrame,
     day_summary["valid_epochs"] = day_summary["total_epochs"] - day_summary["invalid_epochs"]
     day_summary["invalid_hours"] = day_summary["invalid_epochs"] * float(epoch_seconds) / 3600.0
     day_summary["valid_hours"] = day_summary["valid_epochs"] * float(epoch_seconds) / 3600.0
-    day_summary["is_full_24h"] = day_summary["total_epochs"] == epochs_per_day
+    border = epoch_df.attrs.get("dayborder_hours", 0.)
+    zone = epoch_df.attrs.get("timezone", LOCAL_ZONE)
+    day_summary["expected_epochs"] = [
+        (local_day_bounds(day, border_hours=border, zone=zone)[1]-local_day_bounds(day, border_hours=border, zone=zone)[0]).total_seconds()/epoch_seconds
+        for day in day_summary.analysis_date]
+    day_summary["is_full_24h"] = day_summary["total_epochs"] == day_summary["expected_epochs"]
     day_summary["is_valid_day"] = day_summary["valid_hours"] >= float(min_wear_hours)
 
     if require_full_24h:

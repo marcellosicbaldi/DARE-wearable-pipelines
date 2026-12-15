@@ -1,5 +1,14 @@
 # Lower-back timestamp quality
 
+Absolute clock interpretation is independent of packet quality. Under
+`utc-acquisition-v1`, `clock_basis` defaults to `unresolved`: processing requires
+recording-specific `clock_evidence` and a verified UTC, fixed-offset or Rome wall
+clock basis before calibration/alignment. Neither the examined OMX metadata nor
+the available manufacturer documentation establishes this convention for the
+study files. See [the shared time contract and validation commands](timestamp_normalization.md).
+The packet policies below retain their existing checks. Their raw-clock events
+and packet anchors remain in provenance; verified output intervals are aware UTC.
+
 The McRoberts reader defaults to `strict`: duplicate or backward timestamps
 reject the recording. A verified recording-side failure can be handled with an
 explicit option in either cohort's lower-back TOML:
@@ -7,6 +16,7 @@ explicit option in either cohort's lower-back TOML:
 ```toml
 [lower_back.timestamps]
 policy = "quarantine_bad_anchors"
+# Also supply a verified recording-specific clock_basis and clock_evidence.
 ```
 
 This policy never rewrites raw files, sorts samples, shifts timestamps or inserts
@@ -30,7 +40,7 @@ one stream has a bad anchor, observations lacking a valid counterpart are also
 excluded by alignment. The QC record distinguishes packet exclusions from
 unmatched observations. Counter resets and positive time gaps are retained.
 
-For a recovered recording, GGIR and respiration run within continuous observed
+For any recording with gaps or restarts, GGIR and respiration run within continuous observed
 segments and restart at timestamp gaps and recording discontinuities. GGIR uses
 the same matched thresholds and postprocessing within each segment. Its final
 partial 15-minute epoch in each segment stays outside the decisions, as in the

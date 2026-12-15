@@ -126,7 +126,7 @@ class GaitProcessingTests(unittest.TestCase):
     def test_preprocessing_preserves_elapsed_time_across_gap(self):
         import polars as pl
         from types import SimpleNamespace
-        index = pd.to_datetime(['2024-01-01', '2024-01-01 00:00:00.010', '2024-01-01 00:00:02.000'], format='mixed')
+        index = pd.to_datetime(['2024-01-01', '2024-01-01 00:00:00.010', '2024-01-01 00:00:02.000'], format='mixed', utc=True)
         raw = pd.DataFrame({'datetime': index, 'ax': 0., 'ay': 0., 'az': 1., 'gx': 0., 'gy': 0., 'gz': 0.})
         raw.attrs['sample_rate_hz'] = 100
         for pkg in PACKAGES:

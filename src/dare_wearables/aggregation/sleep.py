@@ -7,6 +7,7 @@ from typing import Literal
 
 import numpy as np
 import pandas as pd
+from dare_wearables.common.time import parse_times, LOCAL_ZONE
 
 
 DEFAULT_VISIT = "T0"
@@ -113,17 +114,9 @@ def _aggregate_timedelta_minutes(series: pd.Series, method: AggregationMethod) -
 
 
 def _extract_clock_seconds(series: pd.Series) -> pd.Series:
-    text = series.astype("string").str.strip()
-    parts = text.str.extract(_CLOCK_RE)
-    hour = pd.to_numeric(parts["hour"], errors="coerce")
-    minute = pd.to_numeric(parts["minute"], errors="coerce")
-    second = pd.to_numeric(parts["second"], errors="coerce").fillna(0)
-    fraction = parts["fraction"].fillna("")
-    fractional_seconds = pd.to_numeric("0." + fraction, errors="coerce").fillna(0)
-
-    valid = hour.between(0, 23) & minute.between(0, 59) & second.between(0, 59)
-    seconds = hour * 60 * 60 + minute * 60 + second + fractional_seconds
-    return seconds.where(valid)
+    parsed = parse_times(series, naive_zone=LOCAL_ZONE, role="sleep clock", errors="coerce")
+    local = parsed.dt.tz_convert(LOCAL_ZONE)
+    return local.dt.hour * 3600 + local.dt.minute * 60 + local.dt.second + local.dt.microsecond / 1e6
 
 
 def _aggregate_clock_hours(
@@ -150,14 +143,7 @@ def _aggregate_clock_hours(
 
 
 def _parse_datetime_series(series: pd.Series) -> pd.Series:
-    text = series.astype("string").str.strip()
-    parsed = pd.Series(pd.NaT, index=series.index, dtype="datetime64[ns]")
-    for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S"):
-        missing = parsed.isna() & text.notna()
-        if not missing.any():
-            break
-        parsed.loc[missing] = pd.to_datetime(text.loc[missing], format=fmt, errors="coerce")
-    return parsed
+    return parse_times(series, naive_zone=LOCAL_ZONE, role="sleep output datetime", errors="coerce")
 
 
 def _aggregate_sol_minutes(sleep_rows: pd.DataFrame, method: AggregationMethod) -> float:

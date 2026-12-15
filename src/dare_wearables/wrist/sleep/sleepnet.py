@@ -17,9 +17,8 @@ SEQUENCE_POLICY = "VH2015-derived SPT, no padding, split at missing data/nonwear
 
 def _utc(values, timezone):
     index = pd.DatetimeIndex(values)
-    if index.tz is None:
-        index = index.tz_localize(timezone, ambiguous="raise", nonexistent="raise")
-    return index.tz_convert("UTC").as_unit("ns")
+    from dare_wearables.common.time import utc_index
+    return utc_index(index, role="SleepNet acceleration")
 
 
 def sleep_bouts(epochs):
@@ -248,16 +247,10 @@ def run_sleepnet(calibrated_df, nonwear_df, *, inference_windows, options=None,
             epochs.loc[ready, ["p_wake", "p_n1", "p_n2", "p_n3", "p_rem"]] = probabilities
             epochs.loc[ready, "status"] = "scored"
             report = dict(runtime.report, sequence_policy=SEQUENCE_POLICY, inference_padding_minutes=0)
-    # Keep the existing pipeline's timestamp representation for guider joins.
-    reference = pd.DatetimeIndex(calibrated_df["time"].head(1).to_list())
     for column in ("start", "end"):
-        epochs[column] = epochs[column].dt.tz_convert(reference.tz or timezone)
-        if reference.tz is None:
-            epochs[column] = epochs[column].dt.tz_localize(None)
+        epochs[column] = epochs[column].dt.tz_convert("UTC")
     for column in windows:
-        windows[column] = windows[column].dt.tz_convert(reference.tz or timezone)
-        if reference.tz is None:
-            windows[column] = windows[column].dt.tz_localize(None)
+        windows[column] = windows[column].dt.tz_convert("UTC")
     windows.insert(0, "inference_window_id", np.arange(1, len(windows) + 1))
     bouts = sleep_bouts(epochs)
     boundary_bouts = bouts.loc[bouts.duration >= pd.Timedelta(minutes=options.boundary_min_minutes)].copy()

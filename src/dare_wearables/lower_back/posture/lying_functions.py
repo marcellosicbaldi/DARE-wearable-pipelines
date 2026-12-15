@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+from dare_wearables.common.time import local_day_bounds, local_labels, wall_time
 import matplotlib.pyplot as plt
 
 from dare_wearables.lower_back.utils.bool_to_bouts import bool_to_bouts
@@ -276,30 +277,26 @@ def vanhees_tib_from_bouts(
     if blocks_merged.empty:
         return blocks_merged, empty_tib
 
-    # Step 9: for each noon-noon day, pick longest block overlap
+    # Calendar boundaries are constructed in Rome, then compared as UTC instants.
     offset = pd.Timedelta(hours=day_offset_hours)
-
-    # analysis-day label = date of (timestamp - offset)
-    day_min = (blocks_merged["start"] - offset).dt.floor("D").min()
-    day_max = (blocks_merged["end"] - offset).dt.floor("D").max()
-
+    aware = blocks_merged["start"].dt.tz is not None
+    if aware:
+        day_min = min(local_labels(blocks_merged["start"], border_hours=day_offset_hours))
+        day_max = max(local_labels(blocks_merged["end"], border_hours=day_offset_hours))
+    else:
+        day_min = (blocks_merged["start"] - offset).dt.floor("D").min()
+        day_max = (blocks_merged["end"] - offset).dt.floor("D").max()
     days = pd.date_range(day_min, day_max, freq="D")
     rows = []
-
     for day in days:
-        day_start = day + offset
-        day_end = day_start + pd.Timedelta(days=1)
-
-        # overlap with each merged block
-        ov_start = np.maximum(
-            blocks_merged["start"].values.astype("datetime64[ns]"),
-            np.datetime64(day_start)
-        )
-        ov_end = np.minimum(
-            blocks_merged["end"].values.astype("datetime64[ns]"),
-            np.datetime64(day_end)
-        )
-
+        if aware:
+            day_start, day_end = local_day_bounds(day, border_hours=day_offset_hours)
+        else:
+            day_start, day_end = day + offset, day + offset + pd.Timedelta(days=1)
+        ov_start_ns = np.maximum(pd.DatetimeIndex(blocks_merged["start"]).as_unit("ns").asi8, day_start.value)
+        ov_end_ns = np.minimum(pd.DatetimeIndex(blocks_merged["end"]).as_unit("ns").asi8, day_end.value)
+        ov_start = ov_start_ns.astype("datetime64[ns]")
+        ov_end = ov_end_ns.astype("datetime64[ns]")
         ov_dur_s = (ov_end - ov_start) / np.timedelta64(1, "s")
         ov_dur_s = np.where(ov_dur_s > 0, ov_dur_s, 0)
 
@@ -307,8 +304,8 @@ def vanhees_tib_from_bouts(
             continue
 
         j = int(np.argmax(ov_dur_s))
-        tib_start = pd.Timestamp(ov_start[j])
-        tib_end = pd.Timestamp(ov_end[j])
+        tib_start = pd.Timestamp(ov_start[j]).tz_localize("UTC") if aware else pd.Timestamp(ov_start[j])
+        tib_end = pd.Timestamp(ov_end[j]).tz_localize("UTC") if aware else pd.Timestamp(ov_end[j])
 
         rows.append({
             "day_start": day_start,
@@ -730,9 +727,14 @@ def qc_tib_night_wear(
         tib_end = r["tib_end"]
 
         # Define night window within the day (18:00 -> next day 11:00)
-        base = day_start.normalize()  # midnight of day_start date
-        night_start = base + pd.Timedelta(hours=night_start_h)
-        night_end = base + pd.Timedelta(days=1, hours=night_end_h)
+        if day_start.tz is not None:
+            date = day_start.tz_convert("Europe/Rome").date()
+            night_start = wall_time(date, night_start_h)
+            night_end = wall_time(date, night_end_h, day_offset=1)
+        else:
+            base = day_start.normalize()
+            night_start = base + pd.Timedelta(hours=night_start_h)
+            night_end = base + pd.Timedelta(days=1, hours=night_end_h)
 
         # guard: clip to available wear index
         # (not strictly necessary, but avoids empty slices if day edges exceed recording)

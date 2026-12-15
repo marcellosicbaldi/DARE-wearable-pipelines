@@ -317,19 +317,22 @@ def _prepare_angle_epoch_table_pl(
                     pl.fold(pl.lit(False), lambda acc, x: acc | x, conds).alias("invalid_nonwear")
                 )
 
+    clock = pl.col(ts_col)
+    if getattr(ts_dtype, "time_zone", None):
+        clock = clock.dt.convert_time_zone("Europe/Rome")
     return (
         out.with_columns(
             [
                 (pl.col("invalid_missing") | pl.col("invalid_nonwear")).alias("invalid"),
                 (
                     (
-                        pl.col(ts_col).dt.hour() * 3600
-                        + pl.col(ts_col).dt.minute() * 60
-                        + pl.col(ts_col).dt.second()
+                        clock.dt.hour() * 3600
+                        + clock.dt.minute() * 60
+                        + clock.dt.second()
                     )
                     // int(epoch_seconds)
                 ).cast(pl.Int32).alias("epoch_of_day"),
-                (pl.col(ts_col) - pl.duration(hours=12)).dt.date().alias("analysis_date_noon"),
+                (clock.dt.replace_time_zone(None) - pl.duration(hours=12)).dt.date().alias("analysis_date_noon"),
             ]
         )
         .sort(ts_col)

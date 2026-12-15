@@ -42,11 +42,11 @@ class TimestampRecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source=Path(directory)/"synthetic.OMX";payload=recording();source.write_bytes(payload)
             with self.assertRaisesRegex(ValueError,"strictly increasing"):
-                read_dp7_as_dataframe_fast(source,verbose=0)
+                read_dp7_as_dataframe_fast(source,verbose=0,timestamps=TimestampOptions(clock_basis='utc',clock_evidence='Synthetic fixture UTC'))
             dropped,q=quarantine_plan(source)
             self.assertEqual(len(dropped),70)
             self.assertEqual([e['excluded_samples'] for e in q['events']],[2800,2800])
-            result=read_dp7_as_dataframe_fast(source,verbose=0,timestamps=TimestampOptions('quarantine_bad_anchors'))
+            result=read_dp7_as_dataframe_fast(source,verbose=0,timestamps=TimestampOptions('quarantine_bad_anchors', clock_basis='utc', clock_evidence='Synthetic fixture UTC'))
             self.assertEqual(len(result),160)
             self.assertTrue(result.datetime.is_monotonic_increasing)
             self.assertFalse(result.datetime.duplicated().any())
@@ -73,11 +73,11 @@ class TimestampRecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source=Path(directory)/"synthetic.OMX"
             source.write_bytes(b''.join(packet(sid,i,0,i+1,0,0) for i in range(3) for sid in (b'a',b'g')))
-            strict=read_dp7_as_dataframe_fast(source,verbose=0)
-            recovery=read_dp7_as_dataframe_fast(source,verbose=0,timestamps=TimestampOptions('quarantine_bad_anchors'))
+            strict=read_dp7_as_dataframe_fast(source,verbose=0,timestamps=TimestampOptions(clock_basis='utc',clock_evidence='Synthetic fixture UTC'))
+            recovery=read_dp7_as_dataframe_fast(source,verbose=0,timestamps=TimestampOptions('quarantine_bad_anchors', clock_basis='utc', clock_evidence='Synthetic fixture UTC'))
             pd.testing.assert_frame_equal(strict,recovery,check_exact=True)
             self.assertFalse(recovery.attrs['timestamp_quality']['events'])
-            self.assertIsNone(processing_segments(recovery,100,recovery.attrs['timestamp_quality']))
+            self.assertEqual(len(processing_segments(recovery,100,recovery.attrs['timestamp_quality'])), 3)
 
     def test_ggir_and_respiration_windows_restart_after_quality_break(self):
         # Two segments each contain only one complete 15-minute epoch.

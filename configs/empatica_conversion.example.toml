@@ -1,7 +1,7 @@
 # Copy to empatica_conversion.local.toml and set your private paths/selection.
 [empatica_conversion]
 bronze_root = "~/dare-data/bronze"
-silver_root = "~/dare-data/silver"
+silver_root = "~/dare-data/silver_utc_v1"
 # Empty selects all non-hidden participant directories; set IDs in your local file.
 participant_ids = []
 visits = ["T0"]

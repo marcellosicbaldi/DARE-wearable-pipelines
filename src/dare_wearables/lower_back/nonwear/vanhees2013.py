@@ -51,11 +51,11 @@ def vanhees2013(
     # Keep timestamps in Polars/Python datetime format.
     # This avoids ns/us unit confusion when building output DataFrames.
     acc_df = acc_df.with_columns(
-        pl.col(ts_col).cast(pl.Datetime("us")).alias(ts_col)
+        pl.col(ts_col).cast(pl.Datetime("us", time_zone=getattr(acc_df.schema[ts_col], "time_zone", None))).alias(ts_col)
     )
 
     n = acc_df.height
-    ts_dtype = pl.Datetime("us")
+    ts_dtype = pl.Datetime("us", time_zone=getattr(acc_df.schema[ts_col], "time_zone", None))
 
     if n == 0:
         empty = pl.DataFrame(schema={"start": ts_dtype, "end": ts_dtype})

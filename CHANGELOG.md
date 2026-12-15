@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Establish `utc-acquisition-v1` before analysis across Empatica and McRoberts.
+  Reconstruct native Empatica streams from UTC microsecond acquisition anchors,
+  audit file offsets and exact/conflicting duplicates, and exclude unresolved
+  overlapping support without interpolation. Require verified McRoberts clock
+  evidence while preserving strict/quarantine packet handling. Keep Rome calendar
+  semantics, 23/25-hour days, elapsed 168-hour caps, UTC predictions, unknown-time
+  audits and timestamp-policy cache isolation. Add read-only audits, selected
+  reconstruction commands and DST/gap/restart regressions. Historical inputs and
+  results remain immutable; migration uses new roots.
+
 - Add an optional shared SleepNet classifier and user-run GP/Empatica T0
   comparison notebook. Five consecutive minutes of SleepNet sleep establish
   boundaries; raw epoch labels inside them determine metrics. Preserve VH2015
@@ -15,6 +25,20 @@
   Recalculate saved SleepNet labels in fixed common VH2015 SPTs, without a
   minimum SleepNet sleep bout; separate total/interior wake and preserve the
   original metrics. Pin the explorer to derived common-SPT tables and boundaries.
+
+- Add EmbracePlus AVRO-to-Parquet conversion with a configurable notebook,
+  shared reader and GP imports, per-record validation and conversion reports.
+  Move the unchanged signal resampling helper into the common package while
+  preserving historical lower-back imports.
+
+- Export HRV participant support from unique accepted-window time, full-SPT
+  coverage and saved interpolation fractions; preserve QC below three nights
+  without adding HRV exclusions. Add contributing-night support audits.
+- Require at least 30 usable minutes and 50% full-period coverage for BeliefPPG
+  day/night HR, with both sides required for dipping. Count post-filter unique
+  two-second output cells, retain rejection reasons and participant support QC,
+  expose configurable provisional study thresholds, and save nightly audits
+  from standalone and overall aggregation.
 
 - Promote ACC+SQA HRV to the default configuration, CLI and direct Python API.
   Production aggregation uses untrimmed nightly means and participant medians

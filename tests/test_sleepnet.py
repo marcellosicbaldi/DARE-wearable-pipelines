@@ -16,14 +16,21 @@ from dare_wearables.wrist.sleep.classifier import SleepNetOptions
 
 
 def epochs(labels, start="2024-01-01 22:00"):
-    times = pd.date_range(start, periods=len(labels), freq="30s")
+    times = pd.date_range(start, periods=len(labels), freq="30s", tz="Europe/Rome")
     return pd.DataFrame(dict(start=times, end=times + pd.Timedelta(seconds=30),
                              raw_label=pd.array(labels, dtype="Int16")))
 
 
 def prepared(seconds=60, start="2024-01-01 22:00", hz=32):
-    times = pd.date_range(start, periods=seconds * hz, freq=pd.Timedelta(seconds=1 / hz))
+    times = pd.date_range(start, periods=seconds * hz, freq=pd.Timedelta(seconds=1 / hz), tz="Europe/Rome")
     return pl.DataFrame(dict(time=times, x_cal=np.zeros(len(times)), y_cal=np.ones(len(times)), z_cal=np.zeros(len(times))))
+
+
+def fixture_times(*args, **kwargs):
+    value = pd.to_datetime(*args, **kwargs)
+    if isinstance(value, pd.DatetimeIndex) and value.tz is None:
+        return value.tz_localize("Europe/Rome")
+    return value
 
 
 EMPTY_NW = pd.DataFrame(columns=["start", "end"])
@@ -115,8 +122,8 @@ class InputTests(unittest.TestCase):
     def test_gap_and_nonwear_are_not_interpolated(self):
         data = prepared(120).to_pandas()
         # A missing second invalidates the second epoch, rather than compressing time.
-        data = data.loc[~((data.time >= pd.Timestamp("2024-01-01 22:00:40")) & (data.time < pd.Timestamp("2024-01-01 22:00:41")))]
-        nw = pd.DataFrame(dict(start=[pd.Timestamp("2024-01-01 22:01:20")], end=[pd.Timestamp("2024-01-01 22:01:21")]))
+        data = data.loc[~((data.time >= pd.Timestamp("2024-01-01 22:00:40", tz="Europe/Rome")) & (data.time < pd.Timestamp("2024-01-01 22:00:41", tz="Europe/Rome")))]
+        nw = pd.DataFrame(dict(start=[pd.Timestamp("2024-01-01 22:01:20", tz="Europe/Rome")], end=[pd.Timestamp("2024-01-01 22:01:21", tz="Europe/Rome")]))
         table, x, pid = prepare_sleepnet_input(pl.from_pandas(data), nw)
         self.assertEqual(table.status.tolist(), ["ready", "missing_data", "nonwear", "ready"])
         self.assertEqual(len(x), 2)
@@ -133,17 +140,17 @@ class InputTests(unittest.TestCase):
             def infer(self, x, pid):
                 labels = np.array([1]*10 + [0]*2 + [2]*4)
                 return labels, np.eye(5)[labels]
-        windows = pd.DataFrame(dict(spt_start=[pd.Timestamp('2024-01-01 22:00')],
-                                    spt_end=[pd.Timestamp('2024-01-01 22:08')]))
+        windows = pd.DataFrame(dict(spt_start=[pd.Timestamp('2024-01-01 22:00', tz="Europe/Rome")],
+                                    spt_end=[pd.Timestamp('2024-01-01 22:08', tz="Europe/Rome")]))
         result = run_sleepnet(prepared(480), EMPTY_NW, inference_windows=windows, session=Fake())
         self.assertEqual(result["epochs"].raw_label.tolist(), [1]*10 + [0]*2 + [2]*4)
         self.assertEqual(len(result["boundary_bouts"]), 1)
         self.assertEqual(len(result["raw_sleep_bouts"]), 2)
-        self.assertIsNone(result["epochs"].start.dt.tz)
+        self.assertEqual(str(result["epochs"].start.dt.tz), "UTC")
 
     def test_spt_edges_keep_only_complete_epochs_and_outside_is_not_wake(self):
-        windows = pd.DataFrame(dict(spt_start=[pd.Timestamp('2024-01-01 22:00:15')],
-                                    spt_end=[pd.Timestamp('2024-01-01 22:02:45')]))
+        windows = pd.DataFrame(dict(spt_start=[pd.Timestamp('2024-01-01 22:00:15', tz="Europe/Rome")],
+                                    spt_end=[pd.Timestamp('2024-01-01 22:02:45', tz="Europe/Rome")]))
         class Fake:
             report = {}
             def infer(self, x, pid):
@@ -153,8 +160,8 @@ class InputTests(unittest.TestCase):
         result = run_sleepnet(prepared(240), EMPTY_NW, inference_windows=windows, session=runtime)
         scored = result['epochs'].loc[result['epochs'].status.eq('scored')]
         self.assertEqual(runtime.count, 4)
-        self.assertEqual(scored.start.min(), pd.Timestamp('2024-01-01 22:00:30'))
-        self.assertEqual(scored.end.max(), pd.Timestamp('2024-01-01 22:02:30'))
+        self.assertEqual(scored.start.min(), pd.Timestamp('2024-01-01 22:00:30', tz="Europe/Rome"))
+        self.assertEqual(scored.end.max(), pd.Timestamp('2024-01-01 22:02:30', tz="Europe/Rome"))
         outside = result['epochs'].loc[result['epochs'].status.eq('outside_inference')]
         self.assertEqual(len(outside), 4)
         self.assertTrue(outside.raw_label.isna().all())
@@ -162,8 +169,8 @@ class InputTests(unittest.TestCase):
     def test_spt_boundaries_and_missing_data_restart_sequences(self):
         data = prepared(240).to_pandas()
         data = data.loc[~data.time.between('2024-01-01 22:01:10', '2024-01-01 22:01:11')]
-        windows = pd.DataFrame(dict(spt_start=pd.to_datetime(['2024-01-01 22:00', '2024-01-01 22:02']),
-                                    spt_end=pd.to_datetime(['2024-01-01 22:02', '2024-01-01 22:04'])))
+        windows = pd.DataFrame(dict(spt_start=fixture_times(['2024-01-01 22:00', '2024-01-01 22:02']),
+                                    spt_end=fixture_times(['2024-01-01 22:02', '2024-01-01 22:04'])))
         table, x, pid, _ = select_inference_windows(
             prepare_sleepnet_input(pl.from_pandas(data), EMPTY_NW), windows)
         self.assertEqual(len(x), 7)
@@ -181,8 +188,8 @@ class InputTests(unittest.TestCase):
         self.assertTrue(result['boundary_bouts'].empty)
 
     def test_overlapping_spt_contexts_are_rejected(self):
-        windows = pd.DataFrame(dict(spt_start=pd.to_datetime(['2024-01-01 22:00', '2024-01-01 22:00:30'], format='mixed'),
-                                    spt_end=pd.to_datetime(['2024-01-01 22:01', '2024-01-01 22:02'])))
+        windows = pd.DataFrame(dict(spt_start=fixture_times(['2024-01-01 22:00', '2024-01-01 22:00:30'], format='mixed'),
+                                    spt_end=fixture_times(['2024-01-01 22:01', '2024-01-01 22:02'])))
         with self.assertRaisesRegex(ValueError, 'must not overlap'):
             select_inference_windows(prepare_sleepnet_input(prepared(120), EMPTY_NW), windows)
 
@@ -201,12 +208,12 @@ class IntegrationTests(unittest.TestCase):
     def test_diary_fallback_handles_missing_nights_and_absent_hdcza_spt(self):
         from dare_wearables.wrist.sleep.pipeline import select_hdcza_fallback
         diary = pd.DataFrame(dict(
-            guider_start=pd.to_datetime(['2024-01-02 00:30', '2024-01-03 23:00']),
-            guider_end=pd.to_datetime(['2024-01-02 08:00', '2024-01-04 07:00'])))
+            guider_start=fixture_times(['2024-01-02 00:30', '2024-01-03 23:00']),
+            guider_end=fixture_times(['2024-01-02 08:00', '2024-01-04 07:00'])))
         hdcza = pd.DataFrame(dict(
             night_id=[1, 2, 3, 4], window_date=pd.date_range('2024-01-01', periods=4).date,
-            spt_start=pd.to_datetime(['2024-01-01 21:00', '2024-01-02 23:00', None, '2024-01-04 23:00']),
-            spt_end=pd.to_datetime(['2024-01-01 22:00', '2024-01-03 07:00', None, '2024-01-05 07:00'])))
+            spt_start=fixture_times(['2024-01-01 21:00', '2024-01-02 23:00', None, '2024-01-04 23:00']),
+            spt_end=fixture_times(['2024-01-01 22:00', '2024-01-03 07:00', None, '2024-01-05 07:00'])))
         # A diary still takes priority when the HDCZA interval doesn't overlap,
         # or when HDCZA failed to find an SPT on that same night.
         self.assertEqual(select_hdcza_fallback(diary, hdcza).night_id.tolist(), [2, 4])
@@ -232,10 +239,10 @@ class IntegrationTests(unittest.TestCase):
         data = pd.concat([epochs([1]*12, start=f'2024-01-0{day} 22:02') for day in (1, 2)], ignore_index=True)
         bouts = sleep_bouts(data)
         hdcza = pl.DataFrame(dict(night_id=[1, 2],
-            spt_start=pd.to_datetime(['2024-01-01 22:00', '2024-01-02 22:00']),
-            spt_end=pd.to_datetime(['2024-01-01 22:10', '2024-01-02 22:10'])))
+            spt_start=fixture_times(['2024-01-01 22:00', '2024-01-02 22:00']),
+            spt_end=fixture_times(['2024-01-01 22:10', '2024-01-02 22:10'])))
         diary = pd.DataFrame(dict(night_id=[1],
-            guider_start=[pd.Timestamp('2024-01-01 22:01')], guider_end=[pd.Timestamp('2024-01-01 22:09')]))
+            guider_start=[pd.Timestamp('2024-01-01 22:01', tz="Europe/Rome")], guider_end=[pd.Timestamp('2024-01-01 22:09', tz="Europe/Rome")]))
         seen = []
         def fake_infer(*args, inference_windows, **kwargs):
             seen.extend(inference_windows.to_dict('records'))
@@ -380,7 +387,7 @@ class IntegrationTests(unittest.TestCase):
 
     def test_each_guider_uses_its_own_final_vh2015_spt_and_saves_predictions(self):
         from dare_wearables.wrist.sleep import pipeline
-        def at(value): return pd.Timestamp('2024-01-01 '+value)
+        def at(value): return pd.Timestamp('2024-01-01 '+value, tz='Europe/Rome')
         bouts = pd.DataFrame(dict(start=[at('22:02'), at('22:12'), at('22:22')],
                                   end=[at('22:08'), at('22:18'), at('22:28')]))
         bouts['duration'] = bouts.end-bouts.start

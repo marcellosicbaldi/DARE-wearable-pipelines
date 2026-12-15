@@ -13,6 +13,25 @@ from dare_wearables.aggregation.cardio_support import union_seconds, HRV_SUPPORT
 from dare_wearables.aggregation.minimum_data import apply_minimum_observations
 
 
+def fixture_times(*args, **kwargs):
+    value = pd.to_datetime(*args, **kwargs)
+    if isinstance(value, pd.DatetimeIndex) and value.tz is None:
+        return value.tz_localize("Europe/Rome")
+    if isinstance(value, pd.Series) and value.dt.tz is None:
+        return value.dt.tz_localize("Europe/Rome")
+    return value
+
+
+def fixture_timestamp(*args, **kwargs):
+    value = pd.Timestamp(*args, **kwargs)
+    return value.tz_localize("Europe/Rome") if value.tz is None else value
+
+
+def fixture_range(*args, **kwargs):
+    value = pd.date_range(*args, **kwargs)
+    return value.tz_localize("Europe/Rome") if value.tz is None else value
+
+
 class CardioSupportTests(unittest.TestCase):
     def hrv_windows(self):
         frame = pd.DataFrame(dict(subject=["900001"] * 5, day=[1, 1, 1, 2, 3],
@@ -20,7 +39,7 @@ class CardioSupportTests(unittest.TestCase):
             mean_hr=[60.] * 5, PIP=[0.] * 5, retained=[True] * 5,
             quality_pass=[True] * 5, metrics_valid=[True] * 5, window_length_s=[300.] * 5,
             interpolated_fraction=[0., .1, .2, .3, .4]))
-        frame["spt_start"] = pd.Timestamp("2024-01-01", tz="UTC") + pd.to_timedelta(frame.day - 1, unit="D")
+        frame["spt_start"] = fixture_timestamp("2024-01-01", tz="UTC") + pd.to_timedelta(frame.day - 1, unit="D")
         frame["spt_end"] = frame.spt_start + pd.Timedelta(hours=1)
         frame["window_start"] = frame.spt_start + pd.to_timedelta([0, 1, 2, 0, 0], unit="min")
         frame["window_end"] = frame.window_start + pd.Timedelta(minutes=5)
@@ -31,9 +50,9 @@ class CardioSupportTests(unittest.TestCase):
         return hr._hr_period_summary(values, start, end, **(policy | overrides))
 
     def test_hr_exact_boundaries_gaps_duplicates_and_clipping(self):
-        start = pd.Timestamp("2024-01-01")
+        start = fixture_timestamp("2024-01-01")
         end = start + pd.Timedelta(hours=1)
-        centers = pd.date_range(start + pd.Timedelta(seconds=1), periods=900, freq="2s")
+        centers = fixture_range(start + pd.Timedelta(seconds=1), periods=900, freq="2s")
         values = pd.Series(60., index=centers)
         at_boundary = self.summary(values, start, end)
         self.assertEqual(at_boundary["usable_minutes"], 30.)
@@ -56,9 +75,9 @@ class CardioSupportTests(unittest.TestCase):
         self.assertEqual(too_short["support_status"], "insufficient_minutes")
 
     def test_hr_coverage_uses_only_finite_positive_post_filter_estimates(self):
-        start = pd.Timestamp("2024-01-01")
+        start = fixture_timestamp("2024-01-01")
         values = pd.Series([60.] * 900 + [1000., 0., -1., np.nan, np.inf, -np.inf],
-                           index=pd.date_range(start + pd.Timedelta(seconds=1), periods=906, freq="2s"))
+                           index=fixture_range(start + pd.Timedelta(seconds=1), periods=906, freq="2s"))
         summary = self.summary(values, start, start + pd.Timedelta(hours=1))
         self.assertEqual(summary["n_usable_estimates"], 900)
         self.assertEqual(summary["usable_minutes"], 30.)
@@ -71,19 +90,19 @@ class CardioSupportTests(unittest.TestCase):
             (sensor / "beliefppg").mkdir(parents=True)
             (sensor / "hrv").mkdir()
             sleeps = pd.DataFrame({"night_id": range(1, 5),
-                "spt_start": pd.date_range("2024-01-01 22:00", periods=4, freq="D"),
-                "spt_end": pd.date_range("2024-01-02 06:00", periods=4, freq="D")})
+                "spt_start": fixture_range("2024-01-01 22:00", periods=4, freq="D"),
+                "spt_end": fixture_range("2024-01-02 06:00", periods=4, freq="D")})
             sleeps.to_csv(sensor / "hrv/hrv_sleep_windows_selected.csv", index=False)
-            index = pd.date_range("2024-01-01 22:00:01", "2024-01-05 05:59:59", freq="2s")
+            index = fixture_range("2024-01-01 22:00:01", "2024-01-05 05:59:59", freq="2s")
             values = pd.Series(80., index=index, name="hr")
             for row in sleeps.itertuples():
                 values.loc[(index >= row.spt_start) & (index < row.spt_end)] = 60.
             # Night 2 has only 30 minutes: its preceding daytime remains usable.
-            values.loc[(index >= pd.Timestamp("2024-01-02 22:30")) &
-                       (index < pd.Timestamp("2024-01-03 06:00"))] = np.nan
+            values.loc[(index >= fixture_timestamp("2024-01-02 22:30")) &
+                       (index < fixture_timestamp("2024-01-03 06:00"))] = np.nan
             # Day before night 3 is absent; the nighttime remains usable.
-            values.loc[(index >= pd.Timestamp("2024-01-03 06:00")) &
-                       (index < pd.Timestamp("2024-01-03 22:00"))] = np.nan
+            values.loc[(index >= fixture_timestamp("2024-01-03 06:00")) &
+                       (index < fixture_timestamp("2024-01-03 22:00"))] = np.nan
             values.to_frame().to_csv(sensor / "beliefppg/hr_belief.csv")
             subjects, audit = hr.aggregate_heart_rate(root, recruitment_tracker_path=None, time_shift_seconds=0)
         row = subjects.iloc[0]
@@ -107,11 +126,12 @@ class CardioSupportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "hr.csv"
             pd.DataFrame({"hr": [60., 100., 100.]},
-                         index=pd.to_datetime(["2024-01-01", "2024-01-01", "2024-01-01 00:00:02"],
+                         index=fixture_times(["2024-01-01", "2024-01-01", "2024-01-01 00:00:02"],
                                               format="mixed")).to_csv(path)
             result = hr._read_hr_file(path, time_shift_seconds=0)
-        self.assertEqual(len(result), 2)
-        self.assertEqual(result.hr.tolist(), [80., 100.])
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result.hr.tolist(), [100.])
+        self.assertEqual(result.attrs["timestamp_quality"]["conflicting_rows_excluded"], 2)
 
     def test_hrv_support_unions_overlap_and_retains_qc_below_three_nights(self):
         windows = self.hrv_windows().iloc[:4].copy()
@@ -162,8 +182,8 @@ class CardioSupportTests(unittest.TestCase):
                 hrv.aggregate_hrv(root)
 
     def test_union_uses_physical_elapsed_time_across_dst(self):
-        start = pd.Timestamp("2024-10-27 01:30", tz="Europe/Rome")
-        end = pd.Timestamp("2024-10-27 03:30", tz="Europe/Rome")
+        start = fixture_timestamp("2024-10-27 01:30", tz="Europe/Rome")
+        end = fixture_timestamp("2024-10-27 03:30", tz="Europe/Rome")
         self.assertEqual(union_seconds([start, start], [end, end]), 3 * 3600)
         with self.assertRaises(ValueError):
             union_seconds([pd.NaT], [end])

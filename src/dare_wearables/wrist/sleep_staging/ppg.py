@@ -25,7 +25,7 @@ class PPGSegment:
 def load_ppg_window(path: str | Path, start, end, *, timezone="Europe/Rome", column="ppg") -> pd.DataFrame:
     """Filter the physical parquet timestamp column before decoding a whole week.
 
-    Naive source times are interpreted in the explicitly configured source zone.
+    Signal acquisition timestamps must already be timezone-aware.
     UTC filtering retains real elapsed durations across daylight-saving changes.
     """
     import json
@@ -44,15 +44,15 @@ def load_ppg_window(path: str | Path, start, end, *, timezone="Europe/Rome", col
     lower = local_timestamp(start, timezone).tz_convert(field.type.tz or timezone)
     upper = local_timestamp(end, timezone).tz_convert(field.type.tz or timezone)
     if field.type.tz is None:
-        lower, upper = lower.tz_localize(None), upper.tz_localize(None)
+        from dare_wearables.common.time import UncertainTimeError
+        raise UncertainTimeError("Naive legacy PPG must be reconstructed from acquisition anchors.")
     frame = pd.read_parquet(path, engine="pyarrow", columns=[column],
                             filters=[(index_name, ">=", lower), (index_name, "<", upper)])
     if not isinstance(frame.index, pd.DatetimeIndex):
         raise ValueError("PPG requires a DatetimeIndex.")
-    if frame.index.tz is None:
-        frame.index = frame.index.tz_localize(timezone, ambiguous="raise", nonexistent="raise")
-    frame.index = frame.index.tz_convert("UTC").as_unit("ns")
-    start_utc, end_utc = pd.Timestamp(start).tz_convert("UTC"), pd.Timestamp(end).tz_convert("UTC")
+    from dare_wearables.common.time import validate_signal
+    frame = validate_signal(frame, role="PPG window")
+    start_utc, end_utc = lower.tz_convert("UTC"), upper.tz_convert("UTC")
     return frame.loc[(frame.index >= start_utc) & (frame.index < end_utc)].rename(columns={column: "PPG"})
 
 

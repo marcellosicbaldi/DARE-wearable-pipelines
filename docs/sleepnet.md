@@ -166,11 +166,11 @@ crops, and the upstream sleep-window detector is not invoked.
 This conditions SleepNet on VH2015 timing. When SleepNet sleep reaches an
 input edge, that edge limits the onset/offset estimate; apparent agreement
 with VH2015 is not independent validation of those timings.
-Timestamps are resolved in UTC internally, then exported in the existing
-recording's timezone/naive representation for compatibility. Ambiguous or
-nonexistent naive timestamps are rejected. Naive recordings spanning a clock
-change can show unsupported local time in the final SPT; those nights fail the
-complete-coverage rule instead of supplying full-night totals.
+Signal inputs and exported predictions retain aware UTC acquisition instants.
+Naive historical silver requires raw-based reconstruction; localization is not
+a repair. Rome defines diary and local calendar windows, including 23/25-hour
+days. Ambiguous/nonexistent naive diary entries need explicit evidence. See
+[the shared time contract](timestamp_normalization.md).
 
 ## Coverage and comparison outputs
 

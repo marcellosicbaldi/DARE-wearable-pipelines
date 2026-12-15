@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
+from dare_wearables.common.time import read_signal_parquet
 
 
 def find_empatica_ppg_acc_files(
@@ -21,8 +22,8 @@ def find_empatica_ppg_acc_files(
 
 
 def load_ppg(path: str | Path) -> pd.DataFrame:
-    return pd.read_parquet(path).sort_index()
+    return read_signal_parquet(path)
 
 
 def load_acc(path: str | Path) -> pd.DataFrame:
-    return pd.read_parquet(path).sort_index()
+    return read_signal_parquet(path)

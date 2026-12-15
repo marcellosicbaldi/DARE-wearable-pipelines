@@ -56,7 +56,8 @@ class WristProcessingTests(unittest.TestCase):
             converted = module.in_timezone(utc, 'Europe/Rome')
             self.assertEqual(converted.index[0], acc.index[0])
             naive = acc.tz_localize(None)
-            self.assertEqual(module.in_timezone(naive, 'Europe/Rome').index[0], acc.index[0])
+            with self.assertRaisesRegex(ValueError, 'naive signal'):
+                module.in_timezone(naive, 'Europe/Rome')
             self.assertEqual(module.timestamp_in_timezone(utc.index[0], 'Europe/Rome'), acc.index[0])
 
     def test_sleep_labels_accept_different_timestamp_units(self):

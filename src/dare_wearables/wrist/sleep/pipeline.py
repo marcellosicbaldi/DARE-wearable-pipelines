@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
+from dare_wearables.common.time import parse_times, TIME_POLICY, LOCAL_ZONE, observation_gaps, mark_unknown_sleep
 import polars as pl
 
 from dare_wearables.wrist.circadian.activity_intensity_empatica import (
@@ -86,21 +87,7 @@ def _coerce_like_reference(series: pd.Series,
                            *,
                            reference_series: pd.Series | None,
                            timezone: str) -> pd.Series:
-    ts = pd.to_datetime(series, errors="coerce")
-    if reference_series is None:
-        ref_tz = None
-    else:
-        ref_ts = pd.to_datetime(reference_series, errors="coerce")
-        ref_tz = getattr(ref_ts.dt, "tz", None)
-
-    if ref_tz is None:
-        if getattr(ts.dt, "tz", None) is None:
-            return ts
-        return ts.dt.tz_convert(ZoneInfo(timezone)).dt.tz_localize(None)
-
-    if getattr(ts.dt, "tz", None) is None:
-        return _localize_datetime_series(ts, ref_tz)
-    return ts.dt.tz_convert(ref_tz)
+    return parse_times(series, naive_zone=timezone, role="diary/TIB guider")
 
 
 def _empty_guider_windows() -> pd.DataFrame:
@@ -108,20 +95,7 @@ def _empty_guider_windows() -> pd.DataFrame:
 
 
 def _localize_datetime_series(ts: pd.Series, timezone) -> pd.Series:
-    try:
-        return ts.dt.tz_localize(
-            timezone,
-            ambiguous="infer",
-            nonexistent=pd.Timedelta(hours=1),
-        )
-    except Exception as exc:
-        if exc.__class__.__name__ != "AmbiguousTimeError":
-            raise
-        return ts.dt.tz_localize(
-            timezone,
-            ambiguous=False,
-            nonexistent=pd.Timedelta(hours=1),
-        )
+    return parse_times(ts, naive_zone=timezone, role="diary guider")
 
 
 def _load_optional_guider_csv(csv_path: str | Path | None,
@@ -342,7 +316,7 @@ def select_hdcza_fallback(diary_windows: pd.DataFrame,
         if pd.isna(value):
             return None
         if value.tzinfo is not None:
-            value = value.tz_localize(None)
+            value = value.tz_convert(LOCAL_ZONE).tz_localize(None)
         return (value - pd.Timedelta(hours=12)).date()
 
     valid = diary_windows.loc[
@@ -438,7 +412,7 @@ def _select_activity_sleep_windows(sleep_outputs_by_source: Dict[str, pd.DataFra
         if getattr(ts.dt, "tz", None) is None:
             out[col] = _localize_datetime_series(ts, ZoneInfo(timezone))
         else:
-            out[col] = ts.dt.tz_convert(ZoneInfo(timezone))
+            out[col] = ts.dt.tz_convert("UTC")
     return out[
         [
             "subject",
@@ -527,6 +501,10 @@ def run_sleep_pipeline_gp_from_preprocessed(calibrated_df: pl.DataFrame,
     if save_folder is not None:
         os.makedirs(save_folder, exist_ok=True)
 
+    observed_index = (acc_df.index if not acc_df.empty else
+                      pd.DatetimeIndex(calibrated_df["time"].to_list()))
+    inferred_frequency = (1e9 / np.median(np.diff(observed_index.asi8)) if len(observed_index) > 1 else 64.)
+    unknown_support = observation_gaps(observed_index, frequency=info.get("accel_freq_hz", inferred_frequency))
     nonwear_pl = pl.from_pandas(nonwear_df) if isinstance(nonwear_df, pd.DataFrame) and not nonwear_df.empty else None
 
     validate_algorithm(sleep_wake_algorithm)
@@ -636,6 +614,7 @@ def run_sleep_pipeline_gp_from_preprocessed(calibrated_df: pl.DataFrame,
                 guider_out, sleep_output, assigned = _run_sleep_for_guider_source(
                     source, windows, sib_bouts_df=result["boundary_bouts"],
                     sleepnet_epochs=result["epochs"], **arguments)
+            sleep_output = mark_unknown_sleep(sleep_output, unknown_support)
             guider_windows_by_source[source] = guider_out
             sleep_outputs_by_source[source] = sleep_output
             sib_in_guider_by_source[source] = assigned
@@ -665,6 +644,9 @@ def run_sleep_pipeline_gp_from_preprocessed(calibrated_df: pl.DataFrame,
 
     info = dict(info)
     info["guider_policy"] = guider_policy
+    info["time_policy"] = TIME_POLICY
+    if save_folder is not None:
+        unknown_support.to_csv(Path(save_folder) / "sleep_unknown_time.csv", index=False)
     if sleepnet_result is not None:
         info["sleep_wake_algorithm"] = "sleepnet"
         info["sleepnet_boundary_min_minutes"] = SleepNetOptions.from_mapping(sleepnet_options).boundary_min_minutes

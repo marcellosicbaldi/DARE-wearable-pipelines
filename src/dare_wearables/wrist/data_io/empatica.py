@@ -14,57 +14,23 @@ from avro.io import DatumReader
 from .read_avro_mod import ReadEmpaticaAvro
 
 
-def _skip_reason(record: dict, min_duration_seconds: float) -> str | None:
-    raw = record["rawData"]
-    for name, field in (("accelerometer", "x"), ("bvp", "values")):
-        stream = raw.get(name, {})
-        count = len(stream.get(field, []))
-        frequency = float(stream.get("samplingFrequency", 0))
-        if not np.isfinite(frequency) or frequency <= 0:
-            return f"{name}: non-positive or invalid sampling frequency"
-        if not count:
-            return f"{name}: empty stream"
-        if count / frequency < min_duration_seconds:
-            return f"{name}: shorter than {min_duration_seconds:g} seconds"
-    return None
-
-
-def _frame(values: list[np.ndarray], times: list[np.ndarray], columns: list[str]) -> pd.DataFrame:
-    frame = pd.DataFrame(np.concatenate(values), columns=columns,
-                         index=pd.to_datetime(np.concatenate(times), unit="s")).sort_index()
-    if frame.index.hasnans:
-        raise ValueError(f"{columns}: invalid AVRO timestamps.")
-    if frame.index.has_duplicates:
-        raise ValueError(
-            f"{columns}: duplicate timestamps after AVRO concatenation; "
-            "review overlapping files or local-time DST folds before conversion."
-        )
-    if not np.isfinite(frame.to_numpy()).all():
-        raise ValueError(f"{columns}: non-finite AVRO samples.")
-    return frame
-
-
 def convert_empatica_avro_files(
-    avro_files: Iterable[str | Path],
-    output_dir: str | Path,
-    *,
-    min_duration_seconds: float = 4.0,
-    parquet_engine: str = "fastparquet",
+    avro_files: Iterable[str | Path], output_dir: str | Path, *,
+    min_duration_seconds: float = 4.0, parquet_engine: str = "fastparquet",
     overwrite: bool = False,
 ) -> dict:
-    """Concatenate all valid records into acc, ppg and temp Parquet files.
+    """Reconstruct native UTC streams from per-stream AVRO acquisition anchors.
 
-    ACC is scaled to g and aligned to the BVP/PPG time grid independently in
-    each record. Temperature retains its original sampling frequency. Each
-    record's timezone offset is added before producing naive local datetimes,
-    preserving the supplied process_empatica notebook's silver convention.
-    No data are filled across AVRO files or recording gaps.
-
-    Empty/zero-frequency/short ACC or BVP records are reported and skipped.
-    Malformed data, duplicate timestamps, or missing temperature across the
-    entire recording fail before outputs are written. Existing files require
-    explicit overwrite=True. All tables are staged before replacing outputs.
+    File timezone fields are audited, never added to acquisition timestamps.
+    Streams retain their native cadence and values; alignment belongs downstream.
+    Identical duplicate observations collapse with provenance. Conflicting
+    candidates are excluded as unknown support, never averaged or interpolated.
+    A legacy output directory cannot be overwritten by this timestamp policy.
     """
+    from dare_wearables.common.time import (
+        TIME_POLICY, LOCAL_ZONE, acquisition_index, resolve_duplicates, exclude_phase_overlaps,
+    )
+    from dare_wearables.common.output_state import signature, _digest
     if not np.isfinite(min_duration_seconds) or min_duration_seconds < 0:
         raise ValueError("min_duration_seconds must be finite and non-negative.")
     files = sorted(Path(path).expanduser().resolve() for path in avro_files)
@@ -74,68 +40,93 @@ def convert_empatica_avro_files(
         raise ValueError("The AVRO file list contains duplicate paths.")
     destination = Path(output_dir).expanduser().resolve()
     paths = {name: destination / f"{name}.parquet" for name in ("acc", "ppg", "temp")}
+    report_name = "empatica_conversion.json"
+    report = destination / report_name
     existing = [path for path in paths.values() if path.exists()]
-    if existing and not overwrite:
-        raise FileExistsError(f"Existing Empatica Parquet files; pass overwrite=True: {existing}")
-
-    values = {name: [] for name in paths}
-    times = {name: [] for name in paths}
-    skipped = []
+    if existing:
+        previous = json.loads(report.read_text()) if report.exists() else {}
+        if previous.get("time_policy") != TIME_POLICY:
+            raise FileExistsError("Legacy outputs are immutable: choose a new versioned silver root.")
+        if not overwrite:
+            raise FileExistsError("Existing UTC outputs require overwrite=True or a new versioned root.")
+    input_signature = signature({"time_policy": TIME_POLICY, "min_duration_seconds": min_duration_seconds}, files)
+    chunks = {name: [] for name in paths}
+    ledger, skipped, identities = [], [], []
     processed = 0
-    decoder = ReadEmpaticaAvro()
     for path in files:
+        stat = path.stat()
+        identities.append({"path": str(path), "size_bytes": stat.st_size,
+                           "mtime_ns": stat.st_mtime_ns, "sha256": _digest(path)})
         record_number = 0
         with path.open("rb") as source, DataFileReader(source, DatumReader()) as reader:
             for record_number, record in enumerate(reader, start=1):
-                reason = _skip_reason(record, min_duration_seconds)
-                if reason is not None:
-                    skipped.append({"file": path.name, "record": record_number, "reason": reason})
-                    continue
-                try:
-                    streams = decoder.read_record(record)
-                except (KeyError, ValueError, IndexError) as error:
-                    raise ValueError(f"Cannot decode {path.name}, record {record_number}: {error}") from error
-                if len(streams["acc"]) != len(streams["time"]) or not len(streams["time"]):
-                    raise ValueError(f"No aligned ACC/PPG samples in {path.name}, record {record_number}.")
-                values["acc"].append(streams["acc"])
-                values["ppg"].append(streams["bvp"])
-                times["acc"].append(streams["time"])
-                times["ppg"].append(streams["time"])
-                if len(streams["temp"]):
-                    values["temp"].append(streams["temp"])
-                    times["temp"].append(streams["time_temp"])
-                processed += 1
+                retained = False
+                for name, raw_name, columns in (("acc", "accelerometer", ["x", "y", "z"]),
+                                                  ("ppg", "bvp", ["ppg"]),
+                                                  ("temp", "temperature", ["temp"])):
+                    raw = record["rawData"].get(raw_name, {})
+                    count = len(raw.get("x", []) if name == "acc" else raw.get("values", []))
+                    fs = float(raw.get("samplingFrequency", 0))
+                    if not np.isfinite(fs) or fs <= 0 or count == 0 or count / fs < min_duration_seconds:
+                        skipped.append({"file": path.name, "record": record_number, "stream": name,
+                                        "reason": "empty, invalid frequency or too short"})
+                        continue
+                    decoded = ReadEmpaticaAvro._sampled_stream(raw, axes=name == "acc")
+                    index = acquisition_index(raw["timestampStart"], fs, count)
+                    frame = pd.DataFrame(decoded["values"], index=index, columns=columns)
+                    if not np.isfinite(frame.to_numpy()).all():
+                        raise ValueError(f"{path.name}: non-finite {name} samples.")
+                    chunks[name].append(frame)
+                    offsets = sorted({int(index[0].tz_convert(LOCAL_ZONE).utcoffset().total_seconds()),
+                                      int(index[-1].tz_convert(LOCAL_ZONE).utcoffset().total_seconds())})
+                    ledger.append({"file": str(path), "record": record_number, "stream": name,
+                                   "timestamp_start_us": int(raw["timestampStart"]), "native_frequency": fs,
+                                   "count": count, "start": index[0].isoformat(), "last": index[-1].isoformat(),
+                                   "file_timezone_seconds": record.get("timezone"),
+                                   "rome_offsets_seconds": offsets,
+                                   "file_offset_disagrees": record.get("timezone") not in offsets})
+                    retained = True
+                processed += int(retained)
         if record_number == 0:
             skipped.append({"file": path.name, "record": 0, "reason": "empty AVRO container"})
-
-    summary = {
-        "files_found": len(files), "records_processed": processed,
-        "records_skipped": len(skipped), "skipped_records": skipped,
-    }
-    if processed == 0:
-        return {"status": "skipped", "reason": "No valid ACC/PPG records", **summary}
-    if not values["temp"]:
-        raise ValueError("No temperature samples found; wrist sleep requires temp.parquet.")
-    tables = {
-        name: _frame(values[name], times[name], columns)
-        for name, columns in (("acc", ["x", "y", "z"]), ("ppg", ["ppg"]), ("temp", ["temp"]))
-    }
-    summary.update({
-        "status": "completed", "sample_counts": {name: len(frame) for name, frame in tables.items()},
-        "timestamp_convention": "naive_local_from_record_timezone_offset",
-        "acceleration_units": "g", "acceleration_alignment": "BVP/PPG",
-    })
+    summary = {"time_policy": TIME_POLICY, "input_signature": input_signature,
+               "files_found": len(files), "records_processed": processed,
+               "records_skipped": len(skipped), "skipped_records": skipped,
+               "sources": identities, "acquisition_anchors": ledger,
+               "timestamp_basis": "per-stream timestampStart UTC microseconds + native samplingFrequency",
+               "file_timezone_applied": False, "timestamp_convention": "aware_UTC",
+               "acceleration_units": "g", "acceleration_alignment": "native_unresampled"}
+    if not processed:
+        return {**summary, "status": "skipped", "reason": "No valid stream records"}
+    if any(not chunks[name] for name in paths):
+        raise ValueError("ACC, PPG and temperature each need observed samples for the silver output set.")
+    tables, duplicates, unknown = {}, {}, []
+    for name in paths:
+        stream_ledger = [entry for entry in ledger if entry["stream"] == name]
+        fs = max(entry["native_frequency"] for entry in stream_ledger)
+        stream_chunks, overlaps = exclude_phase_overlaps(chunks[name], stream_ledger)
+        tables[name], duplicates[name] = resolve_duplicates(
+            pd.concat(stream_chunks, copy=False), frequency=fs, source_ledger=stream_ledger)
+        duplicates[name]["overlapping_grid_intervals"] = overlaps
+        unknown.extend({**interval, "stream": name} for interval in overlaps)
+        unknown.extend({**interval, "stream": name} for interval in duplicates[name]["unknown_intervals"])
+    summary.update({"status": "completed", "duplicate_audit": duplicates,
+                    "sample_counts": {name: len(frame) for name, frame in tables.items()}})
+    if input_signature != signature({"time_policy": TIME_POLICY, "min_duration_seconds": min_duration_seconds}, files):
+        raise ValueError("Source files changed during conversion.")
     destination.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".empatica-", dir=destination) as staging:
         stage = Path(staging)
         for name, table in tables.items():
             table.to_parquet(stage / paths[name].name, engine=parquet_engine)
-        report_name = "empatica_conversion.json"
-        (stage / report_name).write_text(json.dumps(summary, indent=2) + "\n")
+        pd.DataFrame(unknown, columns=["stream", "start", "end", "reason", "candidate_count", "sources"]).to_csv(
+            stage / "time_invalid_intervals.csv", index=False)
+        (stage / report_name).write_text(json.dumps(summary, indent=2, default=str) + "\n")
         for path in paths.values():
             (stage / path.name).replace(path)
-        (stage / report_name).replace(destination / report_name)
-    return {**summary, "output_paths": paths, "report_path": destination / report_name}
+        (stage / "time_invalid_intervals.csv").replace(destination / "time_invalid_intervals.csv")
+        (stage / report_name).replace(report)
+    return {**summary, "output_paths": paths, "report_path": report}
 
 
 def convert_empatica_recording(
@@ -199,8 +190,15 @@ def convert_empatica_dataset(
             output = Path(silver_root).expanduser() / str(participant) / str(visit) / sensor
             if not overwrite and all((output / f"{name}.parquet").is_file()
                                      for name in ("acc", "ppg", "temp")):
-                results.append({**identity, "status": "skipped", "reason": "Parquet files already exist"})
-                continue
+                from dare_wearables.common.time import TIME_POLICY
+                from dare_wearables.common.output_state import signature
+                marker = output / "empatica_conversion.json"
+                previous = json.loads(marker.read_text()) if marker.exists() else {}
+                files = sorted((root / str(participant) / str(visit) / sensor / raw_subdir).glob("*.avro"))
+                current = signature({"time_policy": TIME_POLICY, "min_duration_seconds": min_duration_seconds}, files)
+                if previous.get("time_policy") == TIME_POLICY and previous.get("input_signature") == current:
+                    results.append({**identity, "status": "skipped", "reason": "Verified UTC Parquets already exist"})
+                    continue
             try:
                 results.append(convert_empatica_recording(
                     root, silver_root, participant=str(participant), visit=str(visit),

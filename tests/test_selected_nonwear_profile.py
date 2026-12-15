@@ -73,8 +73,9 @@ class SelectedProfileTests(unittest.TestCase):
         times = pd.date_range('2024-01-01', periods=n, freq='10ms').asi8.copy()
         cut = 40*60*fs
         times[cut:] += 2_000_000_000
-        raw = pd.DataFrame({'datetime': pd.to_datetime(times), 'ax': motion, 'ay': motion, 'az': motion+1,
+        raw = pd.DataFrame({'datetime': pd.to_datetime(times, utc=True), 'ax': motion, 'ay': motion, 'az': motion+1,
                             'gx': 0., 'gy': 0., 'gz': 0.})
+        if raw.datetime.dt.tz is None: raw['datetime'] = raw.datetime.dt.tz_localize('UTC')
         raw.loc[:10*60*fs, 'gy'] = .06*np.sin(2*np.pi*19/60*t[:10*60*fs+1])
         options = RespirationOptions(enabled=True, window_seconds=30., min_nonwear_bout_seconds=900.)
         with patch('dare_wearables.lower_back.preprocessing.read_dp7_as_dataframe_fast', return_value=raw.copy()), \
@@ -98,8 +99,9 @@ class SelectedProfileTests(unittest.TestCase):
 
     def test_explicit_elapsed_cap_preserves_gaps_and_legacy_default(self):
         raw = pd.DataFrame({'datetime':pd.to_datetime(['2024-01-01 00:00:00','2024-01-01 00:00:00.010',
-            '2024-01-01 00:59:59','2024-01-01 01:00:00'],format='mixed'),
+            '2024-01-01 00:59:59','2024-01-01 01:00:00'],format='mixed',utc=True),
             'ax':0.,'ay':0.,'az':1.,'gx':0.,'gy':0.,'gz':0.})
+        if raw.datetime.dt.tz is None: raw['datetime'] = raw.datetime.dt.tz_localize('UTC')
         with patch('dare_wearables.lower_back.preprocessing.read_dp7_as_dataframe_fast', return_value=raw), \
              patch('dare_wearables.lower_back.preprocessing.autocalibrate', side_effect=lambda df, **kw:{'df':df}):
             new = preprocess_lowerback_file('invented.omx',verbose=False,nonwear=SELECTED,max_samples=2,protocol_hours=1)

@@ -4,6 +4,7 @@ from typing import Dict, Tuple, Optional, List
 
 import numpy as np
 import pandas as pd
+from dare_wearables.common.time import local_day_bounds, LOCAL_ZONE
 import polars as pl
 import matplotlib.pyplot as plt
 
@@ -145,10 +146,12 @@ def build_minute_table(calibrated_df: pl.DataFrame,
             mask = (minute_df.index >= start) & (minute_df.index < end)
             minute_df.loc[mask, "invalid"] = True
 
-    shifted = minute_df.index - pd.to_timedelta(dayborder_hours, unit="h")
+    local = minute_df.index.tz_convert(LOCAL_ZONE).tz_localize(None) if minute_df.index.tz else minute_df.index
+    shifted = local - pd.to_timedelta(dayborder_hours, unit="h")
     minute_df["analysis_date"] = shifted.date
     minute_df["minute_of_day"] = shifted.hour * 60 + shifted.minute
-    minute_df["clock_hour"] = minute_df.index.hour + minute_df.index.minute / 60.0
+    minute_df["clock_hour"] = local.hour + local.minute / 60.0
+    minute_df.attrs["dayborder_hours"] = dayborder_hours
 
     return minute_df
 
@@ -175,7 +178,11 @@ def summarize_days(minute_df: pd.DataFrame,
     day_summary["valid_minutes"] = day_summary["total_minutes"] - day_summary["invalid_minutes"]
     day_summary["invalid_hours"] = day_summary["invalid_minutes"] / 60.0
     day_summary["valid_hours"] = day_summary["valid_minutes"] / 60.0
-    day_summary["is_full_24h"] = day_summary["total_minutes"] == 1440
+    border = minute_df.attrs.get("dayborder_hours", 0.)
+    day_summary["expected_minutes"] = [
+        (local_day_bounds(day, border_hours=border)[1]-local_day_bounds(day, border_hours=border)[0]).total_seconds()/60
+        if minute_df.index.tz else 1440 for day in day_summary.analysis_date]
+    day_summary["is_full_24h"] = day_summary["total_minutes"] == day_summary["expected_minutes"]
     day_summary["is_valid_day"] = day_summary["valid_hours"] >= min_wear_hours
 
     if require_full_24h:
@@ -703,13 +710,14 @@ def fit_cosinor(cosinor_df: pd.DataFrame,
     acrophase_min_from_start = float(((-phase_rad) / omega) % period_minutes)
 
     start_ts = pd.Timestamp(cosinor_df.index[0])
-    start_clock_min = cosinor_df.index[0].hour * 60 + cosinor_df.index[0].minute
+    local_start = start_ts.tz_convert(LOCAL_ZONE) if start_ts.tz else start_ts
+    start_clock_min = local_start.hour * 60 + local_start.minute
     acrotime_hour = ((start_clock_min + acrophase_min_from_start) / 60.0) % 24
     acrophase_clock_rad = float((acrotime_hour / 24.0) * (2.0 * np.pi))
 
-    next_midnight = start_ts.normalize()
+    next_midnight = local_start.normalize()
     if start_ts != next_midnight:
-        next_midnight = next_midnight + pd.Timedelta(days=1)
+        next_midnight = next_midnight + pd.DateOffset(days=1)
     time_offset_hours = float((next_midnight - start_ts).total_seconds() / 3600.0)
 
     fitted_log = mesor + a * np.cos(omega * t) + b * np.sin(omega * t)

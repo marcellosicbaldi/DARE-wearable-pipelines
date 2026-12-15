@@ -61,15 +61,12 @@ def continuous_intersections(acc, ppg, *, gap_seconds=1.0, min_seconds=0.0,
 
 
 def in_timezone(frame, timezone):
-    """Interpret naive clock times in the configured zone; preserve aware instants."""
-    if not isinstance(frame.index, pd.DatetimeIndex):
-        raise ValueError("Recording requires a DatetimeIndex.")
-    result = frame.copy()
-    result.index = (frame.index.tz_localize(timezone) if frame.index.tz is None
-                    else frame.index.tz_convert(timezone))
-    return result
+    """Preserve the UTC signal contract; timezone is for calendar consumers."""
+    from .time import validate_signal
+    return validate_signal(frame)
 
 
 def timestamp_in_timezone(value, timezone):
-    timestamp = pd.Timestamp(value)
-    return timestamp.tz_localize(timezone) if timestamp.tz is None else timestamp.tz_convert(timezone)
+    """Diary/interval timestamps use their explicit offset or strict Rome wall time."""
+    from .time import instant
+    return instant(value, naive_zone=timezone, role="interval boundary")

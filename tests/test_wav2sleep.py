@@ -107,7 +107,7 @@ class Wav2SleepTests(unittest.TestCase):
         Path(inventory.ppg_path.iloc[0]).unlink()
         self.assertEqual(build_inventory(self.config).reason.iloc[0], "missing_ppg_file")
 
-    def test_naive_and_aware_source_clocks_load_the_same_instants(self):
+    def test_aware_source_preserves_instants_and_naive_legacy_source_is_rejected(self):
         self.write_diary()
         source = self.waveform(start=self.start-pd.Timedelta(seconds=2), seconds=185)
         expected = source.iloc[2:183].copy()
@@ -117,8 +117,12 @@ class Wav2SleepTests(unittest.TestCase):
                 frame = source.copy()
                 frame.index = frame.index.tz_localize(None) if naive else frame.index.tz_convert("UTC")
                 path = self.write_ppg(frame=frame)
-                actual = load_ppg_window(path, self.start, self.end)
-                pd.testing.assert_frame_equal(actual, expected, check_freq=False)
+                if naive:
+                    with self.assertRaisesRegex(ValueError, "Naive legacy PPG"):
+                        load_ppg_window(path, self.start, self.end)
+                else:
+                    actual = load_ppg_window(path, self.start, self.end)
+                    pd.testing.assert_frame_equal(actual, expected, check_freq=False)
 
     def test_exact_diary_grid_and_partial_tail_are_preserved(self):
         frame = self.waveform(start=self.start-pd.Timedelta(seconds=2), seconds=185)

@@ -24,16 +24,32 @@ HEADER = np.dtype({
 @dataclass(frozen=True)
 class TimestampOptions:
     policy: str = "strict"
+    clock_basis: str = "unresolved"
+    utc_offset_minutes: int | None = None
+    clock_evidence: str | None = None
+    duplicate_policy: str = "reject"
 
     def validate(self):
         if self.policy not in ("strict", POLICY):
             raise ValueError(f"timestamps.policy must be 'strict' or '{POLICY}'.")
+        if self.clock_basis not in ("unresolved", "utc", "fixed_offset", "europe_rome_wall"):
+            raise ValueError("Unknown McRoberts clock_basis.")
+        if self.duplicate_policy not in ("reject", "exclude_conflicts"):
+            raise ValueError("duplicate_policy must be reject or exclude_conflicts.")
+        if self.clock_basis != "unresolved" and not self.clock_evidence:
+            raise ValueError("A resolved McRoberts clock needs recording-specific clock_evidence.")
+        if self.clock_basis == "fixed_offset" and self.utc_offset_minutes is None:
+            raise ValueError("fixed_offset requires utc_offset_minutes.")
+        if self.utc_offset_minutes is not None and (
+                isinstance(self.utc_offset_minutes, bool) or not -840 <= self.utc_offset_minutes <= 840):
+            raise ValueError("Invalid utc_offset_minutes.")
 
     @classmethod
     def from_mapping(cls, values=None):
         values = dict(values or {})
-        if values.keys() - {"policy"}:
-            raise ValueError(f"Unknown timestamp options: {sorted(values.keys() - {'policy'})}")
+        allowed = {"policy", "clock_basis", "utc_offset_minutes", "clock_evidence", "duplicate_policy"}
+        if values.keys() - allowed:
+            raise ValueError(f"Unknown timestamp options: {sorted(values.keys() - allowed)}")
         result = cls(**values)
         result.validate()
         return result
@@ -152,9 +168,7 @@ def quarantine_plan(source):
 
 
 def processing_segments(frame, fs, quality):
-    """Respect gaps/restarts in files that required timing recovery."""
-    if not quality.get("events") and not quality.get("recording_discontinuities"):
-        return None
+    """Respect gaps and counter discontinuities under every packet policy."""
     times = pd.DatetimeIndex(frame.datetime).as_unit("ns")
     if not len(times):
         return None
@@ -166,11 +180,13 @@ def processing_segments(frame, fs, quality):
     if len(restart_times):
         breaks = np.r_[breaks, times.searchsorted(restart_times)]
     breaks = np.unique(breaks[(breaks > 0) & (breaks < len(times))])
+    if not len(breaks) and not quality.get("events") and not quality.get("recording_discontinuities"):
+        return None
     return np.column_stack((np.r_[0, breaks], np.r_[breaks, len(times)])).tolist()
 
 
 def invalid_intervals(frame, fs, quality):
-    """Missing observed time, distinct from wear/nonwear; half-open recording-local naive times."""
+    """Missing observed time, distinct from wear/nonwear; half-open UTC intervals."""
     columns = ["start", "end", "duration_seconds", "reason"]
     if frame.empty:
         return pd.DataFrame(columns=columns)

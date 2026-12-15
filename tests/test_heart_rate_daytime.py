@@ -14,6 +14,25 @@ from dare_wearables.aggregation.heart_rate import (
 )
 
 
+def fixture_times(*args, **kwargs):
+    value = pd.to_datetime(*args, **kwargs)
+    if isinstance(value, pd.DatetimeIndex) and value.tz is None:
+        return value.tz_localize("Europe/Rome")
+    if isinstance(value, pd.Series) and value.dt.tz is None:
+        return value.dt.tz_localize("Europe/Rome")
+    return value
+
+
+def fixture_timestamp(*args, **kwargs):
+    value = pd.Timestamp(*args, **kwargs)
+    return value.tz_localize("Europe/Rome") if value.tz is None else value
+
+
+def fixture_range(*args, **kwargs):
+    value = pd.date_range(*args, **kwargs)
+    return value.tz_localize("Europe/Rome") if value.tz is None else value
+
+
 class HeartRateDaytimeTests(unittest.TestCase):
     def write_inputs(self, root, windows):
         hr_dir = root / "7/T0/Empatica/beliefppg"
@@ -21,11 +40,11 @@ class HeartRateDaytimeTests(unittest.TestCase):
         hr_dir.mkdir(parents=True)
         sleep_dir.mkdir(parents=True)
         sleep = pd.DataFrame(windows, columns=["spt_start", "spt_end"])
-        sleep = sleep.apply(pd.to_datetime)
+        sleep = sleep.apply(fixture_times)
         sleep.insert(0, "night_id", np.arange(1, len(sleep) + 1))
         # Deliberately use IDs with no gaps, as the real selector does even
         # when a calendar night is missing. Include HR during that missing night.
-        index = pd.date_range(sleep.spt_start.min(), sleep.spt_end.max(), freq="2s")
+        index = fixture_range(sleep.spt_start.min(), sleep.spt_end.max(), freq="2s")
         hr = pd.DataFrame({"hr": 80.0}, index=index)
         for row in sleep.itertuples(index=False):
             hr.loc[(index >= row.spt_start) & (index <= row.spt_end), "hr"] = 60.0
@@ -54,8 +73,8 @@ class HeartRateDaytimeTests(unittest.TestCase):
             "no_previous_night", "nonconsecutive_nights", "eligible",
         ])
         self.assertTrue(result.loc[:1, ["median_hr_day", "hr_dip_pct"]].isna().all().all())
-        self.assertEqual(result.loc[1, "day_start"], pd.Timestamp("2024-01-02 06:00"))
-        self.assertEqual(result.loc[1, "day_end"], pd.Timestamp("2024-01-03 22:00"))
+        self.assertEqual(result.loc[1, "day_start"], fixture_timestamp("2024-01-02 06:00"))
+        self.assertEqual(result.loc[1, "day_end"], fixture_timestamp("2024-01-03 22:00"))
         self.assertEqual(result.loc[2, "median_hr_day"], 80.0)
         self.assertEqual(result.loc[2, "hr_dip_pct"], 25.0)
         self.assertTrue(result.median_hr_night.eq(60.0).all())
@@ -87,8 +106,8 @@ class HeartRateDaytimeTests(unittest.TestCase):
         self.assertEqual(result.loc[1, "median_hr_night"], 60.0)
 
     def test_daytime_interval_boundaries(self):
-        previous_start = pd.Timestamp("2024-01-01 12:00")
-        previous_end = pd.Timestamp("2024-01-01 13:00")
+        previous_start = fixture_timestamp("2024-01-01 12:00")
+        previous_end = fixture_timestamp("2024-01-01 13:00")
         for start, expected in [
             ("2024-01-01 12:30", "nonpositive_interval"),
             ("2024-01-01 13:00", "nonpositive_interval"),
@@ -98,14 +117,14 @@ class HeartRateDaytimeTests(unittest.TestCase):
         ]:
             with self.subTest(start=start):
                 self.assertEqual(_daytime_period_status(
-                    previous_start, previous_end, pd.Timestamp(start),
+                    previous_start, previous_end, fixture_timestamp(start),
                 ), expected)
 
     def test_nonconsecutive_nights_are_rejected_even_when_gap_is_under_24h(self):
         self.assertEqual(_daytime_period_status(
-            pd.Timestamp("2024-01-01 22:00"),
-            pd.Timestamp("2024-01-02 14:00"),
-            pd.Timestamp("2024-01-03 13:00"),
+            fixture_timestamp("2024-01-01 22:00"),
+            fixture_timestamp("2024-01-02 14:00"),
+            fixture_timestamp("2024-01-03 13:00"),
         ), "nonconsecutive_nights")
 
     def test_local_nights_remain_consecutive_across_both_dst_transitions(self):
@@ -114,7 +133,7 @@ class HeartRateDaytimeTests(unittest.TestCase):
             ("2024-10-26 23:00", "2024-10-27 07:00", "2024-10-27 23:00"),
         ]:
             with self.subTest(start=start):
-                timestamps = [pd.Timestamp(value, tz="Europe/Rome") for value in (start, end, next_start)]
+                timestamps = [fixture_timestamp(value, tz="Europe/Rome") for value in (start, end, next_start)]
                 self.assertEqual(_daytime_period_status(*timestamps), "eligible")
 
     def test_rejected_periods_reduce_day_and_pair_counts_before_minimum_mask(self):

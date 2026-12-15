@@ -114,7 +114,8 @@ def create_run(config, resume_dir=None):
     for path in (config.diary_csv_path, config.lb_tib_csv_path, config.recruitment_tracker_path):
         if path is not None and not path.is_file():
             raise FileNotFoundError(path)
-    manifest = dict(configuration=asdict(config), code_sha256=_code_hash(),
+    from dare_wearables.common.time import TIME_POLICY
+    manifest = dict(configuration=asdict(config), code_sha256=_code_hash(), time_policy=TIME_POLICY,
                     sleepnet_inference_window="vh2015_spt", sleepnet_inference_padding_minutes=0,
                     sleepnet_metrics_basis="scored_epochs",
                     shared_inputs=_input_identity([config.diary_csv_path, config.lb_tib_csv_path, config.recruitment_tracker_path]),
@@ -160,7 +161,7 @@ def _nightly(result, config, participant):
                            ("longest_bout", "longest_bout_min"), ("max_wake_gap", "max_wake_gap_min")]:
         values = table[column] if column in table else pd.Series(pd.NaT, index=table.index, dtype="timedelta64[ns]")
         table[target] = pd.to_timedelta(values, errors="coerce").dt.total_seconds() / 60
-    table["sol_min"] = (pd.to_datetime(table.spt_start) - pd.to_datetime(table.guider_start)).dt.total_seconds() / 60
+    table["sol_min"] = (pd.to_datetime(table.spt_start, utc=True) - pd.to_datetime(table.guider_start, utc=True)).dt.total_seconds() / 60
     for column in METRICS:
         if column not in table:
             table[column] = np.nan

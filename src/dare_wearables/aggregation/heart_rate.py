@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from dare_wearables.common.time import parse_times, LOCAL_ZONE, resolve_duplicates, instant
 
 from dare_wearables.aggregation.minimum_data import HR_COUNT_COLUMNS, apply_minimum_observations
 from dare_wearables.aggregation.cardio_support import union_seconds
@@ -55,7 +56,7 @@ def _discover_heart_rate_inputs(
 
 def _read_hr_file(path: Path, *, time_shift_seconds: float = DEFAULT_TIME_SHIFT_SECONDS) -> pd.DataFrame:
     hr_df = pd.read_csv(path, index_col=0)
-    hr_df.index = pd.to_datetime(hr_df.index, errors="coerce")
+    hr_df.index = pd.DatetimeIndex(parse_times(pd.Series(hr_df.index), role="HR output instants"))
     hr_df = hr_df.loc[hr_df.index.notna()].copy()
     hr_df.index = hr_df.index + pd.Timedelta(seconds=float(time_shift_seconds))
     if "hr" not in hr_df.columns:
@@ -63,7 +64,9 @@ def _read_hr_file(path: Path, *, time_shift_seconds: float = DEFAULT_TIME_SHIFT_
     hr_df["hr"] = pd.to_numeric(hr_df["hr"], errors="coerce")
     hr_df["hr"] = hr_df["hr"].where(np.isfinite(hr_df["hr"]))
     # Repeated timestamps must not add coverage or weight the period median.
-    return hr_df.groupby(level=0).median(numeric_only=True).sort_index()
+    resolved, audit = resolve_duplicates(hr_df, frequency=0.5)
+    resolved.attrs["timestamp_quality"] = audit
+    return resolved
 
 
 def _read_sleep_windows(path: Path) -> pd.DataFrame:
@@ -74,8 +77,8 @@ def _read_sleep_windows(path: Path) -> pd.DataFrame:
         raise ValueError(f"Sleep-window file is missing required columns {sorted(missing)}: {path}")
 
     sleep_windows = sleep_windows.copy()
-    sleep_windows["spt_start"] = pd.to_datetime(sleep_windows["spt_start"], errors="coerce")
-    sleep_windows["spt_end"] = pd.to_datetime(sleep_windows["spt_end"], errors="coerce")
+    sleep_windows["spt_start"] = parse_times(sleep_windows["spt_start"], naive_zone=LOCAL_ZONE, role="sleep window")
+    sleep_windows["spt_end"] = parse_times(sleep_windows["spt_end"], naive_zone=LOCAL_ZONE, role="sleep window")
     sleep_windows = sleep_windows.dropna(subset=["spt_start", "spt_end"])
     sleep_windows = sleep_windows.loc[sleep_windows["spt_end"] > sleep_windows["spt_start"]]
     return sleep_windows.sort_values("spt_start").reset_index(drop=True)
@@ -143,7 +146,8 @@ def _trim_to_tracker_window(
 ) -> pd.DataFrame:
     if start_date is None:
         return hr_df
-    end_date = pd.to_datetime(start_date) + pd.Timedelta(days=days)
+    start_date = instant(start_date, naive_zone=LOCAL_ZONE, role="recruitment date")
+    end_date = start_date + pd.Timedelta(days=days)
     return hr_df.loc[(hr_df.index >= pd.to_datetime(start_date)) & (hr_df.index < end_date)].copy()
 
 
@@ -250,10 +254,13 @@ def _daytime_period_status(
     24-hour offsets so midnight and daylight-saving transitions keep the same
     night assignment.
     """
+    previous_spt_start = instant(previous_spt_start, naive_zone=LOCAL_ZONE, role="night boundary")
+    previous_spt_end = instant(previous_spt_end, naive_zone=LOCAL_ZONE, role="night boundary")
+    spt_start = instant(spt_start, naive_zone=LOCAL_ZONE, role="night boundary")
     if spt_start <= previous_spt_end:
         return "nonpositive_interval"
-    previous_night = (previous_spt_start.tz_localize(None) - pd.Timedelta(hours=12)).date()
-    current_night = (spt_start.tz_localize(None) - pd.Timedelta(hours=12)).date()
+    previous_night = (previous_spt_start.tz_convert(LOCAL_ZONE).tz_localize(None) - pd.Timedelta(hours=12)).date()
+    current_night = (spt_start.tz_convert(LOCAL_ZONE).tz_localize(None) - pd.Timedelta(hours=12)).date()
     if (current_night - previous_night).days != 1:
         return "nonconsecutive_nights"
     if spt_start - previous_spt_end >= pd.Timedelta(hours=24):
@@ -339,7 +346,9 @@ def aggregate_participant_heart_rate(
             }
         )
 
-    return pd.DataFrame(rows)
+    result = pd.DataFrame(rows)
+    result.attrs["timestamp_quality"] = hr_df.attrs.get("timestamp_quality", {})
+    return result
 
 
 def aggregate_heart_rate(
@@ -361,6 +370,7 @@ def aggregate_heart_rate(
     recruitment_tracker = _read_recruitment_tracker(recruitment_tracker_path)
 
     nightly_frames: list[pd.DataFrame] = []
+    time_audits = []
     for subject, hr_file, sleep_windows_file in _discover_heart_rate_inputs(
         silver_root,
         visit=visit,
@@ -381,9 +391,12 @@ def aggregate_heart_rate(
             sample_interval_seconds=sample_interval_seconds,
         )
         if not nightly_df.empty:
+            time_audits.append({"subject": subject, "source": str(hr_file),
+                                **nightly_df.attrs.get("timestamp_quality", {})})
             nightly_frames.append(nightly_df)
 
     nightly_all = pd.concat(nightly_frames, ignore_index=True) if nightly_frames else pd.DataFrame()
+    nightly_all.attrs["timestamp_quality"] = time_audits
     if nightly_all.empty:
         subject_level = pd.DataFrame(
             columns=["subject", "visit", *HR_COUNT_COLUMNS, *HR_COUNT_COLUMNS.values(), *SUPPORT_COLUMNS]
@@ -461,7 +474,8 @@ def write_heart_rate_exports(
         "coverage": "union of post-filter, midpoint-centered output cells clipped to each full period",
         "minimum_valid_periods": 3, "dip": "both day and night must independently pass support",
         "threshold_status": "provisional study criteria", "silver_root": str(silver_root.resolve()),
-    }, indent=2) + "\n")
+        "timestamp_quality": nightly.attrs.get("timestamp_quality", []),
+    }, indent=2, default=str) + "\n")
     return output_path, subject_df
 
 

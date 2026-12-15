@@ -1,8 +1,8 @@
 """EmbracePlus AVRO decoding adapted from the supplied LG-SYNC reader.
 
-The default preserves the historical silver convention: acceleration in g,
-aligned to BVP/PPG, and epoch seconds shifted by each record's timezone offset
-for conversion to naive local datetimes. Temperature keeps its native cadence.
+The default preserves each stream's acquisition clock and native cadence.
+Acceleration is scaled to g. File-wide timezone offsets are never applied.
+Use the converter for integer-anchor, timezone-aware UTC Parquet output.
 """
 from __future__ import annotations
 
@@ -25,11 +25,12 @@ class ReadEmpaticaAvro:
     peaks remain dictionaries. Without resampling, BVP remains at the top
     level and the other streams remain dictionaries at their native cadence.
 
-    Passing `tz_name` to a read method retains UTC epoch seconds, as in the
-    original reader; timezone conversion is then the caller's responsibility.
+    All read methods return UTC epoch seconds. The legacy `tz_name` argument is
+    accepted for compatibility and does not change acquisition instants. The
+    optional alignment mode is intended for retrospective waveform comparisons.
     """
 
-    def __init__(self, trim_keys=None, resample_to_bvp: bool = True):
+    def __init__(self, trim_keys=None, resample_to_bvp: bool = False):
         if trim_keys is not None:
             raise NotImplementedError("AVRO trimming is not supported.")
         self.resample_to_bvp = resample_to_bvp
@@ -53,11 +54,6 @@ class ReadEmpaticaAvro:
             values = ((values - params["digitalMin"]) / digital_range
                       * (params["physicalMax"] - params["physicalMin"])
                       + params["physicalMin"])
-        else:
-            # Preserve the supplied reader's frequency rounding for scalar streams.
-            fs = float(np.round(fs, decimals=3))
-            if fs <= 0:
-                raise ValueError("samplingFrequency rounds to zero.")
         start = raw["timestampStart"] / 1e6
         time = start + np.arange(len(values), dtype=np.float64) / fs
         return {"time": time, "fs": fs, "values": np.ascontiguousarray(values)}
@@ -120,7 +116,7 @@ class ReadEmpaticaAvro:
     def read_record(self, record: dict, *, tz_name: str | None = None) -> dict:
         """Decode a record already read by an AVRO DataFileReader."""
         result = self.get_datastreams(record["rawData"])
-        offset = record["timezone"] if tz_name is None else 0
+        offset = 0  # Acquisition timestamps are UTC; file-wide timezone is not applied.
 
         def shift(stream: dict) -> None:
             for key, value in stream.items():

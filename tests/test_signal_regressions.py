@@ -7,6 +7,7 @@ import unittest
 
 import numpy as np
 import pandas as pd
+from dare_wearables.lower_back.io.timestamp_quality import TimestampOptions
 
 PACKAGES = ('fallspredict_gp_pipeline', 'fallspredict_pipeline')
 
@@ -46,14 +47,14 @@ class SignalRegressions(unittest.TestCase):
             for package in PACKAGES:
                 for suffix in ('.lower_back.io.mcroberts_loader', '.lower_back.gait.gait_functions'):
                     fn = importlib.import_module(package + suffix).read_dp7_as_dataframe_fast
-                    df = fn(path, verbose=0)
-                    self.assertEqual(df.datetime.iloc[0], pd.Timestamp('2024-01-01 00:00:01'))
+                    df = fn(path, verbose=0, timestamps=TimestampOptions(clock_basis='utc',clock_evidence='Synthetic fixture UTC'))
+                    self.assertEqual(df.datetime.iloc[0], pd.Timestamp('2024-01-01 00:00:01',tz='UTC'))
                     self.assertEqual(len(df), 10)
             path.write_bytes(packet(b'a'))
             for package in PACKAGES:
                 fn = importlib.import_module(package + '.lower_back.io.mcroberts_loader').read_dp7_as_dataframe_fast
                 with self.assertRaisesRegex(ValueError, 'stream'):
-                    fn(path, verbose=0)
+                    fn(path, verbose=0, timestamps=TimestampOptions(clock_basis='utc',clock_evidence='Synthetic fixture UTC'))
 
     def test_reader_preserves_axis_rotation_and_rejects_invalid_streams(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -61,7 +62,7 @@ class SignalRegressions(unittest.TestCase):
             path.write_bytes(packet(b'a', value=4096) + packet(b'g', value=655))
             for package in PACKAGES:
                 fn = importlib.import_module(package + '.lower_back.io.mcroberts_loader').read_dp7_as_dataframe_fast
-                df = fn(path, verbose=0)
+                df = fn(path, verbose=0, timestamps=TimestampOptions(clock_basis='utc',clock_evidence='Synthetic fixture UTC'))
                 np.testing.assert_allclose(df[['ax', 'ay', 'az']].iloc[0], [-1, 1, 1])
                 np.testing.assert_allclose(df[['gx', 'gy', 'gz']].iloc[0], [-10, 10, 10])
                 self.assertEqual(df.attrs['unmatched_acc_samples'], 0)
@@ -72,7 +73,7 @@ class SignalRegressions(unittest.TestCase):
                 for package in PACKAGES:
                     fn = importlib.import_module(package + '.lower_back.io.mcroberts_loader').read_dp7_as_dataframe_fast
                     with self.assertRaisesRegex(ValueError, error):
-                        fn(path, verbose=0)
+                        fn(path, verbose=0, timestamps=TimestampOptions(clock_basis='utc',clock_evidence='Synthetic fixture UTC'))
 
     def test_portions_split_ppg_only_gaps_and_trim_overlap(self):
         index = pd.date_range('2024-01-01', periods=2401, freq='100ms')

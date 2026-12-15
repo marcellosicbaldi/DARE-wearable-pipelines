@@ -11,7 +11,7 @@ visits = ["T0"]
 participant_ids = []
 sensor = "Empatica"
 timezone = "Europe/Rome"
-# Source zone for a naive PPG index; aware indices retain their recorded instants.
+# Diary/display zone. Signal inputs must already contain aware UTC instants.
 ppg_timezone = "Europe/Rome"
 diary_subject_col = "subject"
 diary_visit_col = "visit"

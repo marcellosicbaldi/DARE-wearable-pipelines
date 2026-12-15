@@ -63,9 +63,10 @@ cohort; the notebook's pilot selector narrows only execution, not the run plan.
 - Numeric participant IDs are normalized for matching, including leading zeros.
   Multiple source folders with the same normalized ID are rejected. Missing,
   invalid, duplicate and overlapping diary windows retain explicit audit reasons.
-- Naive diary times use `timezone`; naive PPG times use the independently
-  configured `ppg_timezone`. Both default to Europe/Rome, following the existing
-  local wall-clock convention. Set the PPG zone explicitly if a source uses UTC.
+- Naive diary times use `timezone` (Europe/Rome by default). PPG must already
+  contain aware acquisition instants; naive historical silver requires raw-based
+  reconstruction under the [shared time contract](timestamp_normalization.md).
+  The compatibility `ppg_timezone` setting cannot repair naive signal clocks.
   Aware times retain their instants. Internal processing and exports use UTC;
   plots use diary-local time. Ambiguous/nonexistent naive DST times are rejected,
   never guessed or shifted. Actual elapsed time is retained across DST changes.

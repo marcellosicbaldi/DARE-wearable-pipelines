@@ -161,9 +161,8 @@ def apply_resample(
         sos = cheby1(8, 0.05, 0.8 / (fs / goal_fs), output="sos")
     else:
         aa_filter = False
-    
+
     data_to_rs = sosfiltfilt(sos, data, axis=0) if aa_filter else data
     data_rs = resample(data_to_rs, fs / goal_fs, time, time_rs)
 
     return time_rs, data_rs
-

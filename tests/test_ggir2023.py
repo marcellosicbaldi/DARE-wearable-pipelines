@@ -153,9 +153,9 @@ write.csv(do.call(rbind, output), args[3], row.names=FALSE)
     def test_default_preprocessing_selects_ggir_and_preserves_ns_bout_end(self):
         from dare_wearables.lower_back.nonwear.ggir2023 import GGIRNonwearResult
         # Isolate routing and timestamp conversion from the upstream algorithm.
-        times = pd.date_range(pd.Timestamp("2024-01-01") + pd.Timedelta(999, "ns"), periods=12500, freq="10ms")
+        times = pd.date_range(pd.Timestamp("2024-01-01") + pd.Timedelta(999, "ns"), periods=12500, freq="10ms", tz="UTC")
         raw = pd.DataFrame({"datetime": times, "ax": 0., "ay": 0., "az": 1., "gx": 0., "gy": 0., "gz": 0.})
-        output = GGIRNonwearResult(pl.DataFrame({"start": times[[0]].to_numpy(), "end": times[[-1]].to_numpy()}),
+        output = GGIRNonwearResult(pl.from_pandas(pd.DataFrame({"start": times[[0]], "end": times[[-1]]})),
                                   pl.DataFrame(), {"method": "ggir_2023_matched"})
         with patch("dare_wearables.lower_back.preprocessing.read_dp7_as_dataframe_fast", return_value=raw), \
              patch("dare_wearables.lower_back.preprocessing.autocalibrate", side_effect=lambda df, **kw: {"df": df}), \
@@ -174,7 +174,7 @@ write.csv(do.call(rbind, output), args[3], row.names=FALSE)
         from fallspredict_gp_pipeline.lower_back.pipeline import run_from_config
         from dare_wearables.lower_back import pipeline
         n = 120000  # 20 minutes: one complete GGIR epoch and a partial tail.
-        times = pd.date_range(pd.Timestamp("2024-01-01 12:00") + pd.Timedelta(999, "ns"), periods=n, freq="10ms")
+        times = pd.date_range(pd.Timestamp("2024-01-01 12:00") + pd.Timedelta(999, "ns"), periods=n, freq="10ms", tz="UTC")
         raw = pd.DataFrame({"datetime": times, "ax": 0., "ay": 0., "az": 1.,
                             "gx": 0., "gy": .06*np.sin(2*np.pi*(19/60)*np.arange(n)/100), "gz": 0.})
         with tempfile.TemporaryDirectory() as temporary:

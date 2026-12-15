@@ -50,7 +50,7 @@ class MinimumDurationTests(unittest.TestCase):
     def test_production_mask_and_audit_separate_the_two_reassignment_reasons(self):
         fs = 100
         n = 1800*fs
-        raw = pd.DataFrame({"datetime": pd.date_range("2024-01-01 08:45", periods=n, freq="10ms"),
+        raw = pd.DataFrame({"datetime": pd.date_range("2024-01-01 08:45", periods=n, freq="10ms", tz="Europe/Rome").tz_convert("UTC"),
                             "ax": 0., "ay": 0., "az": 1., "gx": 0., "gy": 0., "gz": 0.})
         analysis = analyze_gyro(raw, fs, axis_columns=("gx", "gy", "gz"), time_column="datetime", store_psd=False)
         analysis.windows.loc[29, "respiration_present"] = True  # [870, 930): two residual 870 s bouts.

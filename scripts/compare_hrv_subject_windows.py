@@ -43,7 +43,7 @@ def parse_windows(frame, zone):
     return frame
 
 
-def read_signal_range(path, start, end, zone, *, include_end=False):
+def read_signal_range(path, start, end, zone, *, include_end=False, allow_legacy_clock=False):
     """Predicate-filter the source file, preserving its native sample index."""
     parquet = pq.ParquetFile(path)
     metadata = json.loads(parquet.schema_arrow.metadata[b"pandas"])
@@ -54,7 +54,14 @@ def read_signal_range(path, start, end, zone, *, include_end=False):
     else:
         left, right = start.tz_convert(index_type.tz), end.tz_convert(index_type.tz)
     table = pq.read_table(path, filters=[(index_column, ">=", left), (index_column, "<=" if include_end else "<", right)])
-    frame = in_timezone(table.to_pandas(), zone).sort_index()
+    frame = table.to_pandas()
+    if frame.index.tz is None and allow_legacy_clock:
+        # Explicit retrospective interpretation, never a corrected signal export.
+        frame.index = frame.index.tz_localize(zone, ambiguous="raise", nonexistent="raise").tz_convert("UTC")
+        frame.attrs["time_basis"] = "legacy wall-clock interpretation; unverified acquisition timing"
+    else:
+        frame = in_timezone(frame, zone)
+    frame = frame.sort_index()
     if not frame.empty and (frame.index[0] < start or frame.index[-1] > end
                             or (not include_end and frame.index[-1] == end)):
         raise AssertionError("Parquet range read exceeded selected night bounds")
@@ -63,7 +70,7 @@ def read_signal_range(path, start, end, zone, *, include_end=False):
 
 def legacy_ibi(path, start, end, zone):
     # Crop before localizing: unrelated nights can straddle a DST clock fold.
-    frame = read_signal_range(path, start, end, zone, include_end=True)
+    frame = read_signal_range(path, start, end, zone, include_end=True, allow_legacy_clock=True)
     column = next((name for name in ("ibi", "0", 0) if name in frame), None)
     if column is None:
         raise ValueError("Unrecognized historical IBI schema")
