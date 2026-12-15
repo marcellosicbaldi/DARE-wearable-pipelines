@@ -1,0 +1,27 @@
+# Copy to wav2sleep.local.toml and set private absolute paths.
+# Keep model source/checkpoint matching the pins documented in docs/wav2sleep.md.
+[wav2sleep]
+input_root = "~/dare-data/silver"
+diary_csv_path = "~/dare-data/gold/sleep/diary_t0.csv"
+output_root = "~/dare-data/wav2sleep_diary_runs"
+inference_python = "~/miniconda3/envs/infraslow/bin/python"
+model_dir = "~/dare-models/wav2sleep"
+visits = ["T0"]
+# Empty selects all participants with at least one valid diary/PPG night.
+participant_ids = []
+sensor = "Empatica"
+timezone = "Europe/Rome"
+# Source zone for a naive PPG index; aware indices retain their recorded instants.
+ppg_timezone = "Europe/Rome"
+diary_subject_col = "subject"
+diary_visit_col = "visit"
+diary_start_col = "diary_start"
+diary_end_col = "diary_end"
+ppg_column = "ppg"
+sampling_hz = 64.0
+min_segment_minutes = 5.0
+# Longer entries remain in the audit as excluded, with an explicit reason.
+max_window_hours = 24.0
+device = "cpu"
+threads = 4
+seed = 20261130
