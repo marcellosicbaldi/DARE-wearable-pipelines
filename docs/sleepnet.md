@@ -1,9 +1,10 @@
 # SleepNet sleep/wake comparison
 
 Open `notebooks/compare_sleepnet_vh2015.ipynb` with the repository Python 3.11
-kernel. It is now a saved-results explorer pinned to
-`run_20261204T172012Z_14ba51`. `METRICS_DIR` selects its separately saved common-SPT
-recalculation. Run imports and **Load the pinned run**, then the
+kernel. The portable template is a saved-results explorer: select private
+`RUN_DIR` and `METRICS_DIR` paths for a UTC-normalized run and its separately saved
+common-SPT recalculation. It does not pin a workstation or cohort run.
+Run imports and the loader, then the
 cohort overview, per-subject nightly table or final Qt plot. `TABLE_SUBJECT`
 selects the table participant; `SUBJECT` selects the plot participant.
 `SPT_SOURCE="auto"` displays the diary/HDCZA choices already recorded in this
@@ -15,7 +16,8 @@ and reads the frozen source configuration in `manifest.json`.
 It does not create/resume runs, load the model, recalculate metrics or rewrite
 saved outputs. Plotting ACC additionally reads the original parquet path in
 that subject's `recording_info.csv`. The prior runner notebook is preserved
-in a timestamped backup alongside the comparison run directories.
+locally alongside its original run directories. Executed explorers remain local;
+the committed template has no outputs, participant identifiers or private paths.
 
 The completed cohort used `guider_policy="diary_then_hdcza"`: selection happened
 night by night, before either classifier ran. Valid diary start/end times took
