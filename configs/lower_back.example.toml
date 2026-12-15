@@ -44,3 +44,6 @@ min_peak_to_background_db = 6.0
 
 [lower_back.timestamps]
 policy = "quarantine_bad_anchors"
+clock_basis = "italian_setup_fixed" # study assumption: Rome time at setup, then fixed offset
+allow_recording_start_proxy = true # recorded as a proxy in provenance
+# setup_manifest = "/absolute/path/to/new_clock_audit/setup_manifest.json"

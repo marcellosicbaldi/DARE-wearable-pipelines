@@ -44,7 +44,9 @@ def run_sleep_pipeline_gp(acc_parquet_path: str | Path,
                           rerun_with_6pm_window: bool = True,
                           return_epoch_outputs: bool = True,
                           return_intermediates: bool = False,
-                          save_folder: Optional[str | Path] = None) -> Dict[str, object]:
+                          save_folder: Optional[str | Path] = None,
+    *, sleep_wake_algorithm: str = "vh2015",
+    sleepnet_options=None, sleepnet_session=None) -> Dict[str, object]:
     """Preserve the legacy positional order, including parquet_engine."""
     return _implementation.run_sleep_pipeline_gp(
         acc_parquet_path=acc_parquet_path,
@@ -66,6 +68,9 @@ def run_sleep_pipeline_gp(acc_parquet_path: str | Path,
         lb_end_col=lb_end_col,
         lb_visit_col=lb_visit_col,
         lb_night_id_col=lb_night_id_col,
+        sleep_wake_algorithm=sleep_wake_algorithm,
+        sleepnet_options=sleepnet_options,
+        sleepnet_session=sleepnet_session,
         sib_change_thresh_deg=sib_change_thresh_deg,
         sib_min_bout_minutes=sib_min_bout_minutes,
         haspt_ignore_invalid=haspt_ignore_invalid,

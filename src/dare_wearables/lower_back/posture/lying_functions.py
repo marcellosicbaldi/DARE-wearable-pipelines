@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+from dare_wearables.common.time import local_day_bounds, local_labels, wall_time
 import matplotlib.pyplot as plt
 
 from dare_wearables.lower_back.utils.bool_to_bouts import bool_to_bouts
@@ -276,30 +277,26 @@ def vanhees_tib_from_bouts(
     if blocks_merged.empty:
         return blocks_merged, empty_tib
 
-    # Step 9: for each noon-noon day, pick longest block overlap
+    # Calendar boundaries are constructed in Rome, then compared as UTC instants.
     offset = pd.Timedelta(hours=day_offset_hours)
-
-    # analysis-day label = date of (timestamp - offset)
-    day_min = (blocks_merged["start"] - offset).dt.floor("D").min()
-    day_max = (blocks_merged["end"] - offset).dt.floor("D").max()
-
+    aware = blocks_merged["start"].dt.tz is not None
+    if aware:
+        day_min = min(local_labels(blocks_merged["start"], border_hours=day_offset_hours))
+        day_max = max(local_labels(blocks_merged["end"], border_hours=day_offset_hours))
+    else:
+        day_min = (blocks_merged["start"] - offset).dt.floor("D").min()
+        day_max = (blocks_merged["end"] - offset).dt.floor("D").max()
     days = pd.date_range(day_min, day_max, freq="D")
     rows = []
-
     for day in days:
-        day_start = day + offset
-        day_end = day_start + pd.Timedelta(days=1)
-
-        # overlap with each merged block
-        ov_start = np.maximum(
-            blocks_merged["start"].values.astype("datetime64[ns]"),
-            np.datetime64(day_start)
-        )
-        ov_end = np.minimum(
-            blocks_merged["end"].values.astype("datetime64[ns]"),
-            np.datetime64(day_end)
-        )
-
+        if aware:
+            day_start, day_end = local_day_bounds(day, border_hours=day_offset_hours)
+        else:
+            day_start, day_end = day + offset, day + offset + pd.Timedelta(days=1)
+        ov_start_ns = np.maximum(pd.DatetimeIndex(blocks_merged["start"]).as_unit("ns").asi8, day_start.value)
+        ov_end_ns = np.minimum(pd.DatetimeIndex(blocks_merged["end"]).as_unit("ns").asi8, day_end.value)
+        ov_start = ov_start_ns.astype("datetime64[ns]")
+        ov_end = ov_end_ns.astype("datetime64[ns]")
         ov_dur_s = (ov_end - ov_start) / np.timedelta64(1, "s")
         ov_dur_s = np.where(ov_dur_s > 0, ov_dur_s, 0)
 
@@ -307,8 +304,8 @@ def vanhees_tib_from_bouts(
             continue
 
         j = int(np.argmax(ov_dur_s))
-        tib_start = pd.Timestamp(ov_start[j])
-        tib_end = pd.Timestamp(ov_end[j])
+        tib_start = pd.Timestamp(ov_start[j]).tz_localize("UTC") if aware else pd.Timestamp(ov_start[j])
+        tib_end = pd.Timestamp(ov_end[j]).tz_localize("UTC") if aware else pd.Timestamp(ov_end[j])
 
         rows.append({
             "day_start": day_start,
@@ -631,6 +628,31 @@ def plot_week_tib(theta_1hz, labels_1hz, tib_df, subject_id = None, naps_df=None
     else:
         plt.show()
 
+def tib_observation_coverage(tib_df, observed_1hz):
+    """Report observed/unknown 1 Hz support independently of wear decisions.
+
+    Use the same clipped endpoint convention as TIB QC. This helper also lets
+    saved TIB tables acquire coverage fields without rerunning posture or gait.
+    A missing observation is never counted as wear or nonwear.
+    """
+    columns = ["observed_hours_night", "time_invalid_hours_night", "observed_frac_in_tib"]
+    if tib_df.empty:
+        return pd.DataFrame(index=tib_df.index, columns=columns, dtype=float)
+    observed = observed_1hz.fillna(False).astype(bool)
+    if (observed.empty or not observed.index.is_unique or
+            not observed.index.is_monotonic_increasing):
+        raise ValueError("TIB coverage requires a nonempty increasing observation grid.")
+    rows = []
+    for row in tib_df.itertuples():
+        ns, ne = max(pd.Timestamp(row.night_start), observed.index[0]), min(pd.Timestamp(row.night_end), observed.index[-1])
+        ts, te = max(pd.Timestamp(row.tib_start), observed.index[0]), min(pd.Timestamp(row.tib_end), observed.index[-1])
+        night = observed.loc[ns:ne]
+        inside = observed.loc[ts:te]
+        rows.append([float(night.sum()/3600), float((~night).sum()/3600),
+                     float(inside.mean()) if len(inside) else 0.])
+    return pd.DataFrame(rows, index=tib_df.index, columns=columns)
+
+
 def qc_tib_night_wear(
     tib_df: pd.DataFrame,
     wear_1hz: pd.Series,
@@ -667,7 +689,10 @@ def qc_tib_night_wear(
     tib_qc : pd.DataFrame
         tib_df plus QC metrics + columns:
         ['wear_hours_night','max_cont_nonwear_h_night','wear_frac_in_tib',
-         'tib_duration_h','overlap_night_h','tib_valid','invalid_reasons']
+         'tib_duration_h','overlap_night_h','tib_valid','invalid_reasons',
+         'observed_hours_night','time_invalid_hours_night','observed_frac_in_tib']
+        Coverage columns are always present, including unsegmented recordings
+        and empty tables. Without observed_1hz, existing grid points are observed.
     tib_valid : pd.DataFrame
         Subset of tib_qc where tib_valid == True
     """
@@ -676,6 +701,8 @@ def qc_tib_night_wear(
         tib_qc = pd.DataFrame(columns=list(tib_df.columns) if tib_df is not None else [])
         tib_qc["tib_valid"] = pd.Series(dtype=bool)
         tib_qc["invalid_reasons"] = pd.Series(dtype=str)
+        for column in ("observed_hours_night", "time_invalid_hours_night", "observed_frac_in_tib"):
+            tib_qc[column] = pd.Series(dtype=float)
         return tib_qc, tib_qc.copy()
 
     w = wear_1hz.sort_index().fillna(False).astype(bool)
@@ -730,9 +757,14 @@ def qc_tib_night_wear(
         tib_end = r["tib_end"]
 
         # Define night window within the day (18:00 -> next day 11:00)
-        base = day_start.normalize()  # midnight of day_start date
-        night_start = base + pd.Timedelta(hours=night_start_h)
-        night_end = base + pd.Timedelta(days=1, hours=night_end_h)
+        if day_start.tz is not None:
+            date = day_start.tz_convert("Europe/Rome").date()
+            night_start = wall_time(date, night_start_h)
+            night_end = wall_time(date, night_end_h, day_offset=1)
+        else:
+            base = day_start.normalize()
+            night_start = base + pd.Timedelta(hours=night_start_h)
+            night_end = base + pd.Timedelta(days=1, hours=night_end_h)
 
         # guard: clip to available wear index
         # (not strictly necessary, but avoids empty slices if day edges exceed recording)
@@ -787,12 +819,10 @@ def qc_tib_night_wear(
             "tib_valid": tib_valid,
             "invalid_reasons": ";".join(reasons),
         })
-        if observed_1hz is not None:
-            row["observed_hours_night"] = float(observed.loc[ns:ne].sum()/3600)
-            row["time_invalid_hours_night"] = float((~observed.loc[ns:ne]).sum()/3600)
-            row["observed_frac_in_tib"] = float(observed.loc[ts:te].mean()) if len(ww_tib) else 0.
         out.append(row)
 
     tib_qc = pd.DataFrame(out)
+    coverage = tib_observation_coverage(tib_qc, observed)
+    tib_qc[coverage.columns] = coverage
     tib_valid_df = tib_qc[tib_qc["tib_valid"]].reset_index(drop=True)
     return tib_qc, tib_valid_df

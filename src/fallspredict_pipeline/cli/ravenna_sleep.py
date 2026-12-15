@@ -19,6 +19,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--participant", help="Participant identifier to process.")
     parser.add_argument("--visit", help="Visit to process, for example T0 or T1.")
+    parser.add_argument("--sleep-wake-algorithm", choices=["vh2015", "sleepnet"],
+                        help="Override the configured sleep/wake classifier.")
     parser.add_argument(
         "--combined",
         action="store_true",
@@ -30,6 +32,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     args = build_parser().parse_args()
     config = RavennaSleepConfig.from_toml(args.config)
+    if args.sleep_wake_algorithm is not None:
+        config.sleep_wake_algorithm = args.sleep_wake_algorithm
     participant = args.participant or config.participant
     visit = args.visit or config.visit
     if participant is None:
@@ -45,6 +49,7 @@ def main() -> None:
         participant=participant,
         visit=visit,
         sensor=config.sensor,
+        sleep_wake_algorithm=config.sleep_wake_algorithm,
     )
     print(f"DARE-FALLSPREDICT wrist pipeline completed. Outputs written to: {output_dir}")
 

@@ -37,3 +37,6 @@ end_of_recording_correction = false
 # Explicit recovery is available for verified rollover anchors; see timestamp-quality docs.
 [lower_back.timestamps]
 policy = "strict" # or "quarantine_bad_anchors"
+clock_basis = "italian_setup_fixed"
+allow_recording_start_proxy = true
+# setup_manifest = "/absolute/path/to/new_clock_audit/setup_manifest.json"

@@ -4,12 +4,14 @@ from dare_wearables.common.output_state import fresh_outputs
 
 import os
 import re
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Dict, Optional
 from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
+from dare_wearables.common.time import parse_times, TIME_POLICY, LOCAL_ZONE, observation_gaps, mark_unknown_sleep
 import polars as pl
 
 from dare_wearables.wrist.circadian.activity_intensity_empatica import (
@@ -22,6 +24,7 @@ from dare_wearables.wrist.circadian.empatica import (
     run_circadian_pipeline_gp_from_preprocessed,
 )
 from dare_wearables.wrist.sleep.sleep_functions import compute_sleep_from_guider
+from dare_wearables.wrist.sleep.classifier import SleepNetOptions, validate_algorithm
 from dare_wearables.wrist.sleep.vh2015_sib import vh2015_sib
 from dare_wearables.wrist.sleep.vh2018_spt import vh2018_spt
 
@@ -84,21 +87,7 @@ def _coerce_like_reference(series: pd.Series,
                            *,
                            reference_series: pd.Series | None,
                            timezone: str) -> pd.Series:
-    ts = pd.to_datetime(series, errors="coerce")
-    if reference_series is None:
-        ref_tz = None
-    else:
-        ref_ts = pd.to_datetime(reference_series, errors="coerce")
-        ref_tz = getattr(ref_ts.dt, "tz", None)
-
-    if ref_tz is None:
-        if getattr(ts.dt, "tz", None) is None:
-            return ts
-        return ts.dt.tz_convert(ZoneInfo(timezone)).dt.tz_localize(None)
-
-    if getattr(ts.dt, "tz", None) is None:
-        return _localize_datetime_series(ts, ref_tz)
-    return ts.dt.tz_convert(ref_tz)
+    return parse_times(series, naive_zone=timezone, role="diary/TIB guider")
 
 
 def _empty_guider_windows() -> pd.DataFrame:
@@ -106,20 +95,7 @@ def _empty_guider_windows() -> pd.DataFrame:
 
 
 def _localize_datetime_series(ts: pd.Series, timezone) -> pd.Series:
-    try:
-        return ts.dt.tz_localize(
-            timezone,
-            ambiguous="infer",
-            nonexistent=pd.Timedelta(hours=1),
-        )
-    except Exception as exc:
-        if exc.__class__.__name__ != "AmbiguousTimeError":
-            raise
-        return ts.dt.tz_localize(
-            timezone,
-            ambiguous=False,
-            nonexistent=pd.Timedelta(hours=1),
-        )
+    return parse_times(ts, naive_zone=timezone, role="diary guider")
 
 
 def _load_optional_guider_csv(csv_path: str | Path | None,
@@ -276,13 +252,14 @@ def _run_sleep_for_guider_source(guider_source: str,
                                  guider_id_col: str | None,
                                  sib_bouts_df: pd.DataFrame,
                                  nonwear_df: pd.DataFrame,
-                                 sib_assignment_mode: str = "overlap") -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+                                 sib_assignment_mode: str = "overlap",
+                                 sleepnet_epochs: pd.DataFrame | None = None) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     guider_windows_out = guider_windows_df.copy()
     if guider_windows_out.empty:
         sleep_output = _empty_sleep_output()
         sib_in_guider = _empty_sib_in_guider()
     else:
-        sleep_output, sib_in_guider = compute_sleep_from_guider(
+        arguments = dict(
             guider_df=guider_windows_out,
             sib_bouts=sib_bouts_df,
             nonwear_periods_final=nonwear_df,
@@ -295,6 +272,13 @@ def _run_sleep_for_guider_source(guider_source: str,
             nw_end_col="end",
             sib_assignment_mode=sib_assignment_mode,
         )
+        if sleepnet_epochs is None:
+            sleep_output, sib_in_guider = compute_sleep_from_guider(**arguments)
+        else:
+            from .sleepnet import compute_sleepnet_from_guider
+            arguments["boundary_bouts"] = arguments.pop("sib_bouts")
+            arguments["nonwear_df"] = arguments.pop("nonwear_periods_final")
+            sleep_output, sib_in_guider, _ = compute_sleepnet_from_guider(epochs=sleepnet_epochs, **arguments)
 
     guider_windows_out["guider_source"] = guider_source
     sleep_output["guider_source"] = guider_source
@@ -311,6 +295,43 @@ def _intervals_overlap(start_a: pd.Timestamp,
                        start_b: pd.Timestamp,
                        end_b: pd.Timestamp) -> bool:
     return bool((start_a < end_b) and (end_a > start_b))
+
+
+def select_hdcza_fallback(diary_windows: pd.DataFrame,
+                          hdcza_windows: pd.DataFrame,
+                          *,
+                          start_col: str = "spt_start",
+                          end_col: str = "spt_end") -> pd.DataFrame:
+    """Keep HDCZA nights without a valid diary entry, before either scoring path.
+
+    Match nights by local noon-to-noon date, also rejecting overlapping diary
+    intervals. HDCZA's window_date identifies nights even when no SPT was found.
+    Diary availability never depends on either classifier's predictions or QC.
+    """
+    if diary_windows.empty or hdcza_windows.empty:
+        return hdcza_windows.copy()
+
+    def local_noon_date(value):
+        value = pd.Timestamp(value)
+        if pd.isna(value):
+            return None
+        if value.tzinfo is not None:
+            value = value.tz_convert(LOCAL_ZONE).tz_localize(None)
+        return (value - pd.Timedelta(hours=12)).date()
+
+    valid = diary_windows.loc[
+        diary_windows.guider_start.notna() & diary_windows.guider_end.notna()
+        & diary_windows.guider_end.gt(diary_windows.guider_start)
+    ]
+    diary_dates = set(valid.guider_start.map(local_noon_date))
+    keep = []
+    for row in hdcza_windows.to_dict("records"):
+        date = row.get("window_date")
+        date = pd.Timestamp(date).date() if pd.notna(date) else local_noon_date(row[start_col])
+        overlap = any(_intervals_overlap(row[start_col], row[end_col], start, end)
+                      for start, end in zip(valid.guider_start, valid.guider_end))
+        keep.append(date not in diary_dates and not overlap)
+    return hdcza_windows.loc[keep].copy()
 
 
 def _select_activity_sleep_windows(sleep_outputs_by_source: Dict[str, pd.DataFrame],
@@ -391,7 +412,7 @@ def _select_activity_sleep_windows(sleep_outputs_by_source: Dict[str, pd.DataFra
         if getattr(ts.dt, "tz", None) is None:
             out[col] = _localize_datetime_series(ts, ZoneInfo(timezone))
         else:
-            out[col] = ts.dt.tz_convert(ZoneInfo(timezone))
+            out[col] = ts.dt.tz_convert("UTC")
     return out[
         [
             "subject",
@@ -431,7 +452,7 @@ def _skipped_stage_reason(stage: str, reason: str) -> dict[str, object]:
     }
 
 
-@fresh_outputs(["sleep_*.csv", "recording_info.csv"])
+@fresh_outputs(["sleep_*.csv", "sleep_sleepnet_runtime.json", "recording_info.csv"])
 def run_sleep_pipeline_gp_from_preprocessed(calibrated_df: pl.DataFrame,
                                             acc_df: pd.DataFrame,
                                             temp_df: pd.DataFrame,
@@ -463,15 +484,32 @@ def run_sleep_pipeline_gp_from_preprocessed(calibrated_df: pl.DataFrame,
                                             rerun_with_6pm_window: bool = True,
                                             return_epoch_outputs: bool = True,
                                             return_intermediates: bool = False,
-                                            save_folder: Optional[str | Path] = None) -> Dict[str, object]:
+                                            save_folder: Optional[str | Path] = None,
+                                            sleep_wake_algorithm: str = "vh2015",
+                                            sleepnet_options: SleepNetOptions | dict | None = None,
+                                            sleepnet_session=None,
+                                            guider_policy: str = "all") -> Dict[str, object]:
     """
     Run the GP sleep pipeline from a shared preprocessed recording.
+
+    ``diary_then_hdcza`` selects diary nights and HDCZA for missing diary nights
+    before deriving VH2015 SPTs or running SleepNet. ``all`` retains separate
+    diary, HDCZA and lower-back scenarios.
     """
+    if guider_policy not in {"all", "diary_then_hdcza"}:
+        raise ValueError("guider_policy must be 'all' or 'diary_then_hdcza'.")
     if save_folder is not None:
         os.makedirs(save_folder, exist_ok=True)
 
+    observed_index = (acc_df.index if not acc_df.empty else
+                      pd.DatetimeIndex(calibrated_df["time"].to_list()))
+    inferred_frequency = (1e9 / np.median(np.diff(observed_index.asi8)) if len(observed_index) > 1 else 64.)
+    unknown_support = observation_gaps(observed_index, frequency=info.get("accel_freq_hz", inferred_frequency))
     nonwear_pl = pl.from_pandas(nonwear_df) if isinstance(nonwear_df, pd.DataFrame) and not nonwear_df.empty else None
 
+    validate_algorithm(sleep_wake_algorithm)
+    sleepnet_result = None
+    # VH2015 establishes the inference SPT even when SleepNet supplies labels.
     sib_out = vh2015_sib(
         calibrated_df,
         nonwear_df=nonwear_pl,
@@ -504,7 +542,7 @@ def run_sleep_pipeline_gp_from_preprocessed(calibrated_df: pl.DataFrame,
 
     spt_windows_df = spt_out["spt_windows"].to_pandas()
     sib_bouts_df = sib_out["sib_bouts"].to_pandas()
-    time_reference = sib_bouts_df["start"] if not sib_bouts_df.empty else pd.Series(calibrated_df["time"].to_list())
+    time_reference = sib_bouts_df["start"] if not sib_bouts_df.empty else pd.Series(calibrated_df["time"].head(1).to_list())
 
     diary_guider_df = _load_optional_guider_csv(
         diary_csv_path,
@@ -533,49 +571,60 @@ def run_sleep_pipeline_gp_from_preprocessed(calibrated_df: pl.DataFrame,
         allow_missing_file=True,
     )
 
+    hdcza_guider_df = spt_windows_df
+    if guider_policy == "diary_then_hdcza":
+        hdcza_guider_df = select_hdcza_fallback(diary_guider_df, spt_windows_df)
+        lb_guider_df = lb_guider_df.iloc[:0].copy()
+
     guider_windows_by_source: Dict[str, pd.DataFrame] = {}
     sleep_outputs_by_source: Dict[str, pd.DataFrame] = {}
     sib_in_guider_by_source: Dict[str, pd.DataFrame] = {}
+    sleepnet_results_by_source = {}
+    guider_specs = [
+        ("HDCZA", hdcza_guider_df, "spt_start", "spt_end", "overlap"),
+        ("sleep_diary", diary_guider_df, "guider_start", "guider_end", "overlap"),
+        ("lower_back_tib", lb_guider_df, "guider_start", "guider_end", "contained"),
+    ]
+    with ExitStack() as stack:
+        if sleep_wake_algorithm == "sleepnet":
+            from .sleepnet import prepare_sleepnet_input, run_sleepnet, SleepNetSession
+            prepared_input = prepare_sleepnet_input(calibrated_df, nonwear_df, timezone=timezone)
+            inference_cache = {}
+        for source, windows, start_col, end_col, assignment in guider_specs:
+            arguments = dict(guider_start_col=start_col, guider_end_col=end_col,
+                             guider_id_col="night_id", nonwear_df=nonwear_df,
+                             sib_assignment_mode=assignment)
+            guider_out, sleep_output, assigned = _run_sleep_for_guider_source(
+                source, windows, sib_bouts_df=sib_bouts_df, **arguments)
+            if sleep_wake_algorithm == "sleepnet":
+                # Use final VH2015 SPTs, never the raw diary/HDCZA/TIB bounds.
+                inference_windows = sleep_output.loc[
+                    sleep_output.spt_found.eq(True), ["spt_start", "spt_end"]
+                ].drop_duplicates().sort_values("spt_start")
+                key = tuple(map(tuple, inference_windows.to_numpy()))
+                if key not in inference_cache:
+                    if len(inference_windows) and sleepnet_session is None:
+                        sleepnet_session = stack.enter_context(SleepNetSession(sleepnet_options))
+                    inference_cache[key] = run_sleepnet(
+                        calibrated_df, nonwear_df, inference_windows=inference_windows,
+                        timezone=timezone, options=sleepnet_options, session=sleepnet_session,
+                        prepared_input=prepared_input)
+                result = inference_cache[key]
+                sleepnet_results_by_source[source] = result
+                guider_out, sleep_output, assigned = _run_sleep_for_guider_source(
+                    source, windows, sib_bouts_df=result["boundary_bouts"],
+                    sleepnet_epochs=result["epochs"], **arguments)
+            sleep_output = mark_unknown_sleep(sleep_output, unknown_support)
+            guider_windows_by_source[source] = guider_out
+            sleep_outputs_by_source[source] = sleep_output
+            sib_in_guider_by_source[source] = assigned
 
-    hdcza_guider_windows_df, sleep_output_df, sib_in_guider_df = _run_sleep_for_guider_source(
-        "HDCZA",
-        spt_windows_df,
-        guider_start_col="spt_start",
-        guider_end_col="spt_end",
-        guider_id_col="night_id",
-        sib_bouts_df=sib_bouts_df,
-        nonwear_df=nonwear_df,
-    )
-    guider_windows_by_source["HDCZA"] = hdcza_guider_windows_df
-    sleep_outputs_by_source["HDCZA"] = sleep_output_df
-    sib_in_guider_by_source["HDCZA"] = sib_in_guider_df
-
-    diary_windows_df, diary_sleep_output_df, diary_sib_in_guider_df = _run_sleep_for_guider_source(
-        "sleep_diary",
-        diary_guider_df,
-        guider_start_col="guider_start",
-        guider_end_col="guider_end",
-        guider_id_col="night_id",
-        sib_bouts_df=sib_bouts_df,
-        nonwear_df=nonwear_df,
-    )
-    guider_windows_by_source["sleep_diary"] = diary_windows_df
-    sleep_outputs_by_source["sleep_diary"] = diary_sleep_output_df
-    sib_in_guider_by_source["sleep_diary"] = diary_sib_in_guider_df
-
-    lb_windows_df, lb_sleep_output_df, lb_sib_in_guider_df = _run_sleep_for_guider_source(
-        "lower_back_tib",
-        lb_guider_df,
-        guider_start_col="guider_start",
-        guider_end_col="guider_end",
-        guider_id_col="night_id",
-        sib_bouts_df=sib_bouts_df,
-        nonwear_df=nonwear_df,
-        sib_assignment_mode="contained",
-    )
-    guider_windows_by_source["lower_back_tib"] = lb_windows_df
-    sleep_outputs_by_source["lower_back_tib"] = lb_sleep_output_df
-    sib_in_guider_by_source["lower_back_tib"] = lb_sib_in_guider_df
+    sleep_output_df = sleep_outputs_by_source["HDCZA"]
+    sib_in_guider_df = sib_in_guider_by_source["HDCZA"]
+    if sleep_wake_algorithm == "sleepnet":
+        sleepnet_result = sleepnet_results_by_source["HDCZA"]
+        sib_bouts_df = sleepnet_result["boundary_bouts"]
+        sib_out = {"sib_bouts": pl.from_pandas(sib_bouts_df)}
 
     guider_windows_all_df = pd.concat(
         [df for df in guider_windows_by_source.values() if not df.empty],
@@ -594,7 +643,19 @@ def run_sleep_pipeline_gp_from_preprocessed(calibrated_df: pl.DataFrame,
     ) if any(not df.empty for df in sib_in_guider_by_source.values()) else pd.DataFrame()
 
     info = dict(info)
-    info["n_hdcza_guider_windows"] = int(len(spt_windows_df))
+    info["guider_policy"] = guider_policy
+    info["time_policy"] = TIME_POLICY
+    if save_folder is not None:
+        unknown_support.to_csv(Path(save_folder) / "sleep_unknown_time.csv", index=False)
+    if sleepnet_result is not None:
+        info["sleep_wake_algorithm"] = "sleepnet"
+        info["sleepnet_boundary_min_minutes"] = SleepNetOptions.from_mapping(sleepnet_options).boundary_min_minutes
+        info["sleepnet_inference_window"] = "vh2015_spt"
+        info["sleepnet_inference_padding_minutes"] = 0
+        sleep_output_all_df["sleep_wake_algorithm"] = "sleepnet"
+        for table in sleep_outputs_by_source.values():
+            table["sleep_wake_algorithm"] = "sleepnet"
+    info["n_hdcza_guider_windows"] = int(len(hdcza_guider_df))
     info["n_diary_guider_windows"] = int(len(diary_guider_df))
     info["n_lower_back_guider_windows"] = int(len(lb_guider_df))
     info["hdcza_status"] = str(spt_out.get("status", "completed"))
@@ -626,9 +687,22 @@ def run_sleep_pipeline_gp_from_preprocessed(calibrated_df: pl.DataFrame,
         "sib_in_guider_all_df": sib_in_guider_all_df,
         "sib_out": sib_out,
         "spt_out": spt_out,
+        "sleep_wake_algorithm": sleep_wake_algorithm,
+        "sleepnet_result": sleepnet_result,
+        "sleepnet_results_by_source": sleepnet_results_by_source,
     }
 
     if save_folder is not None:
+        if sleepnet_result is not None:
+            import json
+            sleepnet_result["epochs"].to_csv(Path(save_folder) / "sleep_sleepnet_epochs.csv", index=False)
+            sleepnet_result["raw_sleep_bouts"].to_csv(Path(save_folder) / "sleep_sleepnet_raw_bouts.csv", index=False)
+            (Path(save_folder) / "sleep_sleepnet_runtime.json").write_text(json.dumps(sleepnet_result["runtime"], indent=2))
+            for source, result in sleepnet_results_by_source.items():
+                token = _source_filename_token(source)
+                for key, name in [("epochs", "epochs"), ("raw_sleep_bouts", "raw_bouts"),
+                                  ("boundary_bouts", "boundary_bouts"), ("inference_windows", "inference_windows")]:
+                    result[key].to_csv(Path(save_folder) / f"sleep_sleepnet_{name}_{token}.csv", index=False)
         info_df = pd.DataFrame([info])
         info_df.to_csv(Path(save_folder) / "recording_info.csv", index=False)
         nonwear_df.to_csv(Path(save_folder) / "sleep_nonwear_windows.csv", index=False)
@@ -669,7 +743,7 @@ def run_sleep_pipeline_gp_from_preprocessed(calibrated_df: pl.DataFrame,
     return out
 
 
-@fresh_outputs(["sleep_*.csv", "recording_info.csv"])
+@fresh_outputs(["sleep_*.csv", "sleep_sleepnet_runtime.json", "recording_info.csv"])
 def run_sleep_pipeline_gp(acc_parquet_path: str | Path,
                           temp_parquet_path: str | Path,
                           participant: Optional[str] = None,
@@ -700,7 +774,10 @@ def run_sleep_pipeline_gp(acc_parquet_path: str | Path,
                           rerun_with_6pm_window: bool = True,
                           return_epoch_outputs: bool = True,
                           return_intermediates: bool = False,
-                          save_folder: Optional[str | Path] = None) -> Dict[str, object]:
+                          save_folder: Optional[str | Path] = None, *,
+                          sleep_wake_algorithm: str = "vh2015",
+                          sleepnet_options: SleepNetOptions | dict | None = None,
+                          sleepnet_session=None) -> Dict[str, object]:
     """
     GP / Empatica sleep pipeline.
 
@@ -766,6 +843,9 @@ def run_sleep_pipeline_gp(acc_parquet_path: str | Path,
         lb_end_col=lb_end_col,
         lb_visit_col=lb_visit_col,
         lb_night_id_col=lb_night_id_col,
+        sleep_wake_algorithm=sleep_wake_algorithm,
+        sleepnet_options=sleepnet_options,
+        sleepnet_session=sleepnet_session,
         sib_change_thresh_deg=sib_change_thresh_deg,
         sib_min_bout_minutes=sib_min_bout_minutes,
         haspt_ignore_invalid=haspt_ignore_invalid,
@@ -780,7 +860,7 @@ def run_sleep_pipeline_gp(acc_parquet_path: str | Path,
     )
 
 
-@fresh_outputs(["sleep_*.csv", "circadian_*.csv", "activity_intensity_*.csv",
+@fresh_outputs(["sleep_*.csv", "sleep_sleepnet_runtime.json", "circadian_*.csv", "activity_intensity_*.csv",
                 "recording_info.csv", "pipeline_stage_status.csv"])
 def run_sleep_and_circadian_pipeline_gp(acc_parquet_path: str | Path,
                                         temp_parquet_path: str | Path,
@@ -824,7 +904,10 @@ def run_sleep_and_circadian_pipeline_gp(acc_parquet_path: str | Path,
                                         activity_epoch_seconds: int = 5,
                                         require_activity_spt_overlap: bool = True,
                                         plot: bool = False,
-                                        save_folder: Optional[str | Path] = None) -> Dict[str, object]:
+                                        save_folder: Optional[str | Path] = None, *,
+                                        sleep_wake_algorithm: str = "vh2015",
+                                        sleepnet_options: SleepNetOptions | dict | None = None,
+                                        sleepnet_session=None) -> Dict[str, object]:
     """
     Combined GP pipeline that runs sleep, circadian, and activity-intensity
     analyses after a single shared Empatica preprocessing step.
@@ -865,6 +948,9 @@ def run_sleep_and_circadian_pipeline_gp(acc_parquet_path: str | Path,
         lb_end_col=lb_end_col,
         lb_visit_col=lb_visit_col,
         lb_night_id_col=lb_night_id_col,
+        sleep_wake_algorithm=sleep_wake_algorithm,
+        sleepnet_options=sleepnet_options,
+        sleepnet_session=sleepnet_session,
         sib_change_thresh_deg=sib_change_thresh_deg,
         sib_min_bout_minutes=sib_min_bout_minutes,
         haspt_ignore_invalid=haspt_ignore_invalid,
@@ -891,7 +977,7 @@ def run_sleep_and_circadian_pipeline_gp(acc_parquet_path: str | Path,
     )
 
 
-@fresh_outputs(["sleep_*.csv", "circadian_*.csv", "activity_intensity_*.csv",
+@fresh_outputs(["sleep_*.csv", "sleep_sleepnet_runtime.json", "circadian_*.csv", "activity_intensity_*.csv",
                 "recording_info.csv", "pipeline_stage_status.csv"])
 def run_wrist_from_preprocessed(preprocessed: dict, *,
     participant: str,
@@ -932,7 +1018,10 @@ def run_wrist_from_preprocessed(preprocessed: dict, *,
     activity_epoch_seconds: int = 5,
     require_activity_spt_overlap: bool = True,
     plot: bool = False,
-    save_folder: Optional[str | Path] = None) -> Dict[str, object]:
+    save_folder: Optional[str | Path] = None,
+    sleep_wake_algorithm: str = "vh2015",
+    sleepnet_options: SleepNetOptions | dict | None = None,
+    sleepnet_session=None) -> Dict[str, object]:
     """Run sleep, circadian and activity stages from either device's prepared data.
 
     The sensor adapter supplies calibrated acceleration, raw acceleration,
@@ -963,6 +1052,9 @@ def run_wrist_from_preprocessed(preprocessed: dict, *,
         lb_end_col=lb_end_col,
         lb_visit_col=lb_visit_col,
         lb_night_id_col=lb_night_id_col,
+        sleep_wake_algorithm=sleep_wake_algorithm,
+        sleepnet_options=sleepnet_options,
+        sleepnet_session=sleepnet_session,
         sib_change_thresh_deg=sib_change_thresh_deg,
         sib_min_bout_minutes=sib_min_bout_minutes,
         haspt_ignore_invalid=haspt_ignore_invalid,

@@ -15,6 +15,20 @@ Research wearable workflows for the DARE-FALLSPREDICT GP and DARE-FALLSPREDICT s
 
 ## Workflow overview
 
+The shared [timestamp contract and audit/reprocessing commands](docs/timestamp_normalization.md)
+reconstruct Empatica acquisition instants as aware UTC before analysis. McRoberts
+requires verified recording-specific clock evidence; its packet-quality quarantine
+remains separate. Use new versioned output roots when migrating historical data.
+After conversion, use the [dependent-analysis notebook](notebooks/reprocess_empatica_dependents.ipynb)
+and [rerun guide](docs/empatica_dependent_reprocessing.md) to rebuild the selected
+wrist analyses and subset aggregates from corrected inputs.
+
+The optional [SleepNet comparison notebook](notebooks/compare_sleepnet_vh2015.ipynb)
+compares GP/Empatica T0 sleep parameters with VH2015. SleepNet uses five-minute
+sleep bouts only to establish boundaries and retains all raw predictions inside
+the sleep period. See [setup, definitions and outputs](docs/sleepnet.md).
+VH2015 remains the default classifier.
+
 Device-specific preprocessing feeds shared feature extraction and aggregation
 for both studies. Sensor summaries are joined with clinical data for combined
 cohort exports.
@@ -142,6 +156,13 @@ isolated in the plotting/comparison reference. See
 
 Equivalent examples are in `notebooks/`. Keep notebook outputs cleared before
 committing. Inspect participant selection before any batch run.
+
+For experimental **diary-bounded wav2sleep staging from Empatica PPG**, use
+[`notebooks/run_wav2sleep.ipynb`](notebooks/run_wav2sleep.ipynb). It inventories
+completed T0 diary nights, runs a pilot and optionally processes the eligible
+cohort into a separate resumable output directory. The model uses a separate
+inference interpreter because its NumPy requirements differ from this project's
+pins. See [setup, boundary rules and output interpretation](docs/wav2sleep.md).
 
 The reviewed GP T0 profile is explicit in `configs/lower_back.example.toml`.
 For a new isolated cohort run, copy it to the ignored local configuration and
@@ -541,6 +562,16 @@ timestamps nor runs downstream processing. Counter resets and forward gaps must
 be assessed separately from temporary bad timestamp anchors.
 
 ## Input and output contracts
+
+To prepare raw EmbracePlus AVRO data, copy
+`configs/empatica_conversion.example.toml` to
+`configs/empatica_conversion.local.toml`, set private paths and participant/visit
+selection, then run [`notebooks/process_empatica.ipynb`](notebooks/process_empatica.ipynb).
+It converts `bronze/<participant>/<visit>/Empatica/raw_data/v6/*.avro` into the
+three silver Parquets below. The shared Python API is
+`dare_wearables.wrist.data_io.empatica.convert_empatica_dataset`, also exposed
+through `fallspredict_gp_pipeline.wrist.data_io.empatica`.
+See [conversion behavior and checks](docs/empatica_conversion.md).
 
 Empatica EmbracePlus sleep expects `silver/<participant>/<visit>/Empatica/acc.parquet` and
 `temp.parquet`. HR and HRV expect `ppg.parquet` and `acc.parquet`. HRV also uses

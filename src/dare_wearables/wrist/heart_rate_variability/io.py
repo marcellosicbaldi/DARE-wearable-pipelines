@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
+from dare_wearables.common.time import read_signal_parquet
 
 
 def find_empatica_heart_rate_files(
@@ -25,24 +26,24 @@ def find_empatica_heart_rate_files(
 
 def load_ppg(path: str | Path) -> pd.DataFrame:
     """Load Empatica PPG parquet data using the validated HRV notebook convention."""
-    return pd.read_parquet(path).sort_index()
+    return read_signal_parquet(path)
 
 
 def load_acc(path: str | Path) -> pd.DataFrame:
     """Load Empatica accelerometer parquet data using the validated HRV notebook convention."""
-    return pd.read_parquet(path).sort_index()
+    return read_signal_parquet(path)
 
 
 def load_bvp(path: str | Path) -> pd.DataFrame:
     """Load BVP data when present in a study export."""
-    return pd.read_parquet(path).sort_index()
+    return read_signal_parquet(path)
 
 
 def load_ibi(path: str | Path) -> pd.DataFrame:
     """Load IBI data when present in a study export."""
-    return pd.read_parquet(path).sort_index()
+    return read_signal_parquet(path)
 
 
 def load_heart_rate(path: str | Path) -> pd.DataFrame:
     """Load heart-rate data when present in a study export."""
-    return pd.read_parquet(path).sort_index()
+    return read_signal_parquet(path)

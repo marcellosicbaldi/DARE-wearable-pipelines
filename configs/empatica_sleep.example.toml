@@ -14,5 +14,6 @@ sensor = "Empatica"
 timezone = "Europe/Rome"
 parquet_engine = "fastparquet"
 nonwear_method = "empatica_detach"
+sleep_wake_algorithm = "vh2015" # Or "sleepnet"; see docs/sleepnet.md for runtime paths.
 return_epoch_outputs = true
 return_intermediates = false

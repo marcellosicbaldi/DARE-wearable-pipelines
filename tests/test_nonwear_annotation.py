@@ -43,7 +43,7 @@ class AnnotationTests(unittest.TestCase):
         n,fs = 100000,100.
         t = np.arange(n,dtype=np.int64)*10_000_000
         t[30000:] += 5_000_000_000  # Time-invalid five-second hole in the raw stream.
-        frame = pd.DataFrame({'datetime':pd.Timestamp('2024-01-01')+pd.to_timedelta(t,unit='ns'),
+        frame = pd.DataFrame({'datetime':pd.Timestamp('2024-01-01',tz='Europe/Rome').tz_convert('UTC')+pd.to_timedelta(t,unit='ns'),
                               **{name:np.zeros(n) for name in ('ax','ay','az','gx','gy','gz')}})
         frame.loc[45234,'gx'] = 123.456789012345
         write_raw_cache(self.root/'cache',frame,source=self.root/'invented.OMX',identity='synthetic-identity',
@@ -64,9 +64,9 @@ class AnnotationTests(unittest.TestCase):
         pd.DataFrame([row]).to_csv(self.diary_path,index=False)
         data,issues = Diary(self.diary_path).intervals('900001')
         self.assertEqual(len(data),2)
-        self.assertEqual(pd.Timestamp(data[0]['start_ns']),pd.Timestamp('2023-12-31 23:00'))
-        self.assertEqual(pd.Timestamp(data[0]['end_ns']),pd.Timestamp('2024-01-01 07:00'))
-        self.assertEqual(pd.Timestamp(data[1]['start_ns']),pd.Timestamp('2024-01-01 14:00'))
+        self.assertEqual(pd.Timestamp(data[0]['start_ns'],tz='UTC'),pd.Timestamp('2023-12-31T22:00Z'))
+        self.assertEqual(pd.Timestamp(data[0]['end_ns'],tz='UTC'),pd.Timestamp('2024-01-01T06:00Z'))
+        self.assertEqual(pd.Timestamp(data[1]['start_ns'],tz='UTC'),pd.Timestamp('2024-01-01T13:00Z'))
         self.assertEqual(len(issues),2)
         self.assertTrue(any('missing/invalid' in issue for issue in issues))
         self.assertTrue(any('outside declared count' in issue for issue in issues))
@@ -80,11 +80,31 @@ class AnnotationTests(unittest.TestCase):
         self.assertEqual(data,[])
         self.assertEqual(issues,['Day 2, period 1: zero duration; excluded.'])
 
+    def test_diary_dst_elapsed_time_and_unknown_fold_gap(self):
+        for date,hours in [('2025-03-30',1),('2025-10-26',3)]:
+            row=self.diary_row|{'encounter_ds':date,'no_sensor_time_2':'01:30','no_sensor_time_11':'03:30'}
+            pd.DataFrame([row]).to_csv(self.diary_path,index=False)
+            data,issues=Diary(self.diary_path).intervals('900001')
+            self.assertEqual(issues,[])
+            self.assertEqual((data[0]['end_ns']-data[0]['start_ns'])/1e9,hours*3600)
+            row['no_sensor_time_11']='02:30'
+            pd.DataFrame([row]).to_csv(self.diary_path,index=False)
+            data,issues=Diary(self.diary_path).intervals('900001')
+            self.assertEqual(data,[])
+            self.assertTrue(any('ambiguous/nonexistent' in issue for issue in issues))
+
+    def test_old_naive_annotation_cache_is_rejected(self):
+        path=self.root/'cache/metadata.json'
+        old=json.loads(path.read_text());old['schema']=1;old.pop('time_basis')
+        path.write_text(json.dumps(old))
+        with self.assertRaisesRegex(ValueError,'Unsupported raw cache'):
+            RawCache(self.root/'cache')
+
     def test_raw_values_and_sample_boundaries_remain_exact(self):
         self.assertEqual(self.cache.values[45234,3],123.456789012345)
         snapped = self.cache.snap(457.343)
         self.assertEqual(snapped['sample'],45234)
-        self.assertEqual(snapped['time'],'2024-01-01T00:07:37.340000')
+        self.assertEqual(snapped['time'],'2023-12-31T23:07:37.340000+00:00')
         self.assertEqual(self.cache.snap(self.cache.duration)['sample'],100000)
         self.assertEqual(self.cache.snap(300,edge='end')['sample'],30000)
         self.assertEqual(self.cache.boundary(30000,edge='end')['seconds'],300)
@@ -128,7 +148,7 @@ class AnnotationTests(unittest.TestCase):
         self.assertEqual([r['label'] for r in exported],['nonwear','wear'])
         self.assertEqual(float(exported[0]['duration_seconds']),3.)
         self.assertTrue(exported[0]['notes'].startswith("'="))
-        self.assertEqual(exported[0]['diary_start'],'2024-01-01T00:02:00')
+        self.assertEqual(exported[0]['diary_start'],'2023-12-31T23:02:00+00:00')
         self.assertEqual((self.store.folder/'reviewed_intervals.csv').read_text(),self.store.csv_text().replace('\r\n','\n'))
 
     def test_export_excludes_missing_time_inside_a_reviewed_interval(self):
@@ -137,8 +157,8 @@ class AnnotationTests(unittest.TestCase):
         self.store.save(rows,'Synthetic reviewer',0)
         exported = list(csv.DictReader(io.StringIO(self.store.csv_text())))
         self.assertEqual(len(exported),2)
-        self.assertEqual(exported[0]['end'],'2024-01-01T00:05:00')
-        self.assertEqual(exported[1]['start'],'2024-01-01T00:05:05')
+        self.assertEqual(exported[0]['end'],'2023-12-31T23:05:00+00:00')
+        self.assertEqual(exported[1]['start'],'2023-12-31T23:05:05+00:00')
         self.assertEqual(sum(float(r['duration_seconds']) for r in exported),3.)
 
     def test_reviewers_are_preserved_for_unchanged_labels(self):

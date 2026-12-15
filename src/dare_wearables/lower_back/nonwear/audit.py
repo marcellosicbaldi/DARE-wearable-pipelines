@@ -5,6 +5,7 @@ import json
 
 import numpy as np
 import pandas as pd
+from dare_wearables.common.time import local_day_bounds, local_labels, wall_time
 
 from dare_wearables.common.output_state import OutputRun, _digest, signature
 from .ggir2023 import NonwearOptions, detector_provenance
@@ -30,6 +31,7 @@ def source_hashes():
                Path(__file__).with_name("vanhees2013.py"), Path(__file__).with_name("assessment.py"),
                Path(__file__).with_name("ggir2023.py"), Path(timestamp_quality.__file__)]
     modules.append(Path(__file__).with_name("minute_grid.py"))
+    modules.append(Path(mcroberts_loader.__file__).with_name("clock.py"))
     return {str(path.name): _digest(path) for path in modules}
 
 
@@ -51,9 +53,11 @@ def audit_signature(source, options, nonwear=None, timestamps=None, *, protocol_
     timestamps.validate()
     if protocol_hours is not None and (isinstance(protocol_hours, bool) or not np.isfinite(protocol_hours) or not 0 < protocol_hours <= 168):
         raise ValueError("protocol_hours must be in (0, 168], or None for the historical sample cap.")
+    from dare_wearables.lower_back.io.clock import clock_configuration
     parameters = {"method": "accelerometer_plus_gyro_respiration_v4", "options": asdict(options),
                   "baseline_detector": detector_provenance(nonwear),
                   "timestamps": asdict(timestamps),
+                  "clock_configuration": clock_configuration(timestamps),
                   "protocol_hours": protocol_hours,
                   "input": {"path": str(source), "size_bytes": stat.st_size,
                             "mtime_ns": stat.st_mtime_ns},
@@ -78,9 +82,14 @@ def daily_summary(frame, fs):
              if "wear_short_nonwear_override" in frame else np.zeros(len(frame), dtype=bool))
     reassigned = rescued | short
     rows = []
-    for day in pd.date_range(times[0].normalize(), times[-1].normalize(), freq="D"):
-        first, stop = times.searchsorted([day, day + pd.DateOffset(days=1)])
-        left, right = times.searchsorted([day + pd.Timedelta(hours=9), day + pd.Timedelta(hours=21)])
+    labels = local_labels(times) if times.tz else times.date
+    for day in pd.date_range(min(labels), max(labels), freq="D"):
+        if times.tz:
+            first, stop = times.searchsorted(local_day_bounds(day))
+            left, right = times.searchsorted([wall_time(day, 9), wall_time(day, 21)])
+        else:
+            first, stop = times.searchsorted([day, day + pd.DateOffset(days=1)])
+            left, right = times.searchsorted([day + pd.Timedelta(hours=9), day + pd.Timedelta(hours=21)])
         counts = [stop - first, base[first:stop].sum(), final[first:stop].sum(),
                   reassigned[first:stop].sum(), reassigned[left:right].sum(),
                   rescued[first:stop].sum(), short[first:stop].sum()]
@@ -111,7 +120,8 @@ def write_audit(prepared, folder, *, source, options):
     daily["time_invalid_hours"] = 0.
     for row in intervals.itertuples():
         for index, day in enumerate(pd.to_datetime(daily.date)):
-            first, stop = max(row.start, day), min(row.end, day+pd.Timedelta(days=1))
+            bounds = local_day_bounds(day) if pd.Timestamp(row.start).tz else (day, day+pd.Timedelta(days=1))
+            first, stop = max(row.start, bounds[0]), min(row.end, bounds[1])
             if stop > first:
                 daily.loc[index, "time_invalid_hours"] += (stop-first).total_seconds()/3600
     daily.to_csv(folder / "nonwear_daily.csv", index=False)

@@ -1,0 +1,15 @@
+# Copy to empatica_dependents.dst.local.toml and align all stage configurations.
+[empatica_dependents]
+input_root = "~/dare-data/silver_empatica_utc_v1"
+output_root = "~/dare-data/analyses/empatica_utc_v1"
+# An explicit selection is required. Empty never selects a cohort automatically.
+participant_ids = []
+# Optional explicit pilot selection within participant_ids; defaults to first two.
+pilot_participant_ids = []
+visit = "T0"
+sleep_config = "configs/empatica_sleep.dst.local.toml"
+heart_rate_config = "configs/heart_rate.dst.local.toml"
+hrv_config = "configs/hrv.dst.local.toml"
+# Optional separate inference stages:
+# sleepnet_config = "configs/sleepnet_comparison.dst.local.toml"
+# wav2sleep_config = "configs/wav2sleep.dst.local.toml"

@@ -28,7 +28,7 @@ def _sib_bouts_from_angle_5s_pl(
     angle_pd = angle_pd.dropna(subset=[ts_col]).sort_values(ts_col).set_index(ts_col)
 
     d_angle = angle_pd[angle_col].diff().abs()
-    no_change = d_angle <= float(change_thresh_deg)
+    no_change = (d_angle <= float(change_thresh_deg)) & (angle_pd.index.to_series().diff() <= pd.Timedelta(seconds=5))
 
     is_nan = angle_pd[angle_col].isna()
     no_change = no_change & (~is_nan) & (~is_nan.shift(1, fill_value=True))
@@ -49,8 +49,8 @@ def _sib_bouts_from_angle_5s_pl(
     if bouts.empty:
         return pl.DataFrame(
             schema={
-                "start": pl.Datetime,
-                "end": pl.Datetime,
+                "start": angle_5s.schema[ts_col],
+                "end": angle_5s.schema[ts_col],
                 "duration": pl.Duration("ns"),
             }
         )

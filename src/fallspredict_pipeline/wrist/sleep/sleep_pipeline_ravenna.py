@@ -66,7 +66,8 @@ def run_sleep_pipeline_ravenna(
     return_epoch_outputs: bool = True,
     return_intermediates: bool = False,
     save_folder: Optional[str | Path] = None,
-) -> Dict[str, object]:
+    *, sleep_wake_algorithm: str = "vh2015",
+    sleepnet_options=None, sleepnet_session=None) -> Dict[str, object]:
     """
     DARE-FALLSPREDICT / GENEActiv sleep pipeline.
 
@@ -101,6 +102,9 @@ def run_sleep_pipeline_ravenna(
         lb_end_col=lb_end_col,
         lb_visit_col=lb_visit_col,
         lb_night_id_col=lb_night_id_col,
+        sleep_wake_algorithm=sleep_wake_algorithm,
+        sleepnet_options=sleepnet_options,
+        sleepnet_session=sleepnet_session,
         sib_change_thresh_deg=sib_change_thresh_deg,
         sib_min_bout_minutes=sib_min_bout_minutes,
         haspt_ignore_invalid=haspt_ignore_invalid,
@@ -158,7 +162,8 @@ def run_sleep_and_circadian_pipeline_ravenna(
     require_activity_spt_overlap: bool = True,
     plot: bool = False,
     save_folder: Optional[str | Path] = None,
-) -> Dict[str, object]:
+    *, sleep_wake_algorithm: str = "vh2015",
+    sleepnet_options=None, sleepnet_session=None) -> Dict[str, object]:
     """
     DARE-FALLSPREDICT combined pipeline: sleep, circadian, and activity-intensity from
     one shared GENEActiv preprocessing step.
@@ -192,6 +197,9 @@ def run_sleep_and_circadian_pipeline_ravenna(
         lb_end_col=lb_end_col,
         lb_visit_col=lb_visit_col,
         lb_night_id_col=lb_night_id_col,
+        sleep_wake_algorithm=sleep_wake_algorithm,
+        sleepnet_options=sleepnet_options,
+        sleepnet_session=sleepnet_session,
         sib_change_thresh_deg=sib_change_thresh_deg,
         sib_min_bout_minutes=sib_min_bout_minutes,
         haspt_ignore_invalid=haspt_ignore_invalid,

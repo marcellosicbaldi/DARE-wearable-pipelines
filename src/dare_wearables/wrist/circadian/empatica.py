@@ -6,6 +6,7 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
+from dare_wearables.common.time import TIME_POLICY, read_signal_parquet, instant
 import polars as pl
 
 from dare_wearables.common.autocalibrate import autocalibrate
@@ -75,10 +76,11 @@ def load_empatica_recording(acc_parquet_path: str | Path,
     original charging gaps instead of forward-filling temperature values across
     long missing segments.
     """
+    acc_parquet_path, temp_parquet_path = Path(acc_parquet_path), Path(temp_parquet_path)
     visit = acc_parquet_path.parent.parent.name
     subject = acc_parquet_path.parent.parent.parent.name
-    acc_df = pd.read_parquet(acc_parquet_path, engine=parquet_engine).copy()
-    temp_df = pd.read_parquet(temp_parquet_path, engine=parquet_engine).copy()
+    acc_df = read_signal_parquet(acc_parquet_path, engine=parquet_engine)
+    temp_df = read_signal_parquet(temp_parquet_path, engine=parquet_engine)
     if recruitment_tracker_path is not None:
         recruitment_tracker = pd.read_excel(
             recruitment_tracker_path,
@@ -98,7 +100,7 @@ def load_empatica_recording(acc_parquet_path: str | Path,
             start_date = None
 
         if start_date is not None:
-            acc_df = acc_df[acc_df.index >= start_date]
+            acc_df = acc_df[acc_df.index >= instant(start_date, naive_zone="Europe/Rome", role="recruitment date")]
 
     if not isinstance(acc_df.index, pd.DatetimeIndex):
         raise TypeError("acc.parquet must have a DatetimeIndex.")
@@ -167,6 +169,8 @@ def load_empatica_recording(acc_parquet_path: str | Path,
 
     info = {
         "device": "Empatica EmbracePlus",
+        "time_policy": TIME_POLICY,
+        "time_basis": "UTC acquisition instants",
         "accel_freq_hz": float(accel_freq_hz),
         "temperature_freq_hz": float(temperature_freq_hz),
         "acc_parquet_path": str(acc_parquet_path),
@@ -349,9 +353,9 @@ def detect_empatica_nonwear_intervals(acc_df: pd.DataFrame,
     if temperature_freq is None:
         temperature_freq = _infer_sampling_frequency(temp_df.index)
 
-    charge_df = find_charging_periods(acc_df=acc_df, gap_seconds=charge_gap_seconds)
+    charge_df = find_charging_periods(acc_df=acc_df, gap_seconds=min(charge_gap_seconds, 1.5 / accel_freq))
     if method == "charge_only":
-        return charge_df
+        return pd.DataFrame(columns=["start", "end"])
     if method not in {"empatica_detach", "detach", "nimbaldetach"}:
         raise ValueError(
             f"Unsupported nonwear_method {nonwear_method!r}. "
@@ -396,17 +400,25 @@ def detect_empatica_nonwear_intervals(acc_df: pd.DataFrame,
                 }
             )
 
+    charge_df = pd.DataFrame(columns=["start", "end"])  # Unobserved gaps are unknown, not nonwear.
     detected_df = pd.DataFrame(start_stop_nw_datetime)
     if detected_df.empty and charge_df.empty:
         return pd.DataFrame(columns=["start", "end"])
     if detected_df.empty:
         return charge_df.copy()
 
-    return build_nonwear_periods(
-        t_charge=charge_df,
-        start_stop_nw_datetime=detected_df,
-        merge_gap=merge_gap,
-    )
+    merged = build_nonwear_periods(t_charge=charge_df,
+                                   start_stop_nw_datetime=detected_df, merge_gap=merge_gap)
+    cuts = np.flatnonzero(np.diff(acc_df.index.asi8) > 1.5e9 / accel_freq) + 1
+    bounds = np.r_[0, cuts, len(acc_df)]
+    clipped = []
+    for first, stop in zip(bounds[:-1], bounds[1:]):
+        start, end = acc_df.index[first], acc_df.index[stop-1] + pd.Timedelta(seconds=1/accel_freq)
+        for row in merged.itertuples():
+            left, right = max(start, row.start), min(end, row.end)
+            if right > left:
+                clipped.append({"start": left, "end": right})
+    return pd.DataFrame(clipped, columns=["start", "end"])
 
 
 def preprocess_empatica_recording(acc_parquet_path: str | Path,

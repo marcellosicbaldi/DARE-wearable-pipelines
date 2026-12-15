@@ -8,8 +8,9 @@ from dare_wearables.aggregation.merge import _normalize_keys, _outer_merge_domai
 
 from .activity_intensity import aggregate_activity_intensity
 from .gait import aggregate_gait
-from .heart_rate import DEFAULT_RECRUITMENT_TRACKER, aggregate_heart_rate
-from .hrv import aggregate_hrv
+from .heart_rate import (DEFAULT_RECRUITMENT_TRACKER, DEFAULT_MIN_USABLE_MINUTES,
+                         DEFAULT_MIN_COVERAGE_FRACTION, aggregate_heart_rate)
+from .hrv import aggregate_hrv, aggregate_hrv_with_support
 from .sleep import AGGREGATION_METHODS, DEFAULT_SILVER_ROOT, DEFAULT_VISIT, aggregate_sleep
 from .redcap import DEFAULT_REDCAP_CSV, aggregate_redcap, merge_redcap_with_sensors
 from fallspredict_gp_pipeline.redcap.fratup import DEFAULT_FRATUP_DIR, add_fratup_arguments
@@ -29,13 +30,25 @@ def _build_non_sleep_domain_frames(
     recruitment_tracker_path: str | Path | None,
     hrv_silver_root: str | Path | None = None,
     redcap_csv: str | Path | None = None,
+    hr_min_usable_minutes: float = DEFAULT_MIN_USABLE_MINUTES,
+    hr_min_coverage_fraction: float = DEFAULT_MIN_COVERAGE_FRACTION,
+    audit_dir: Path | None = None,
 ) -> list[pd.DataFrame]:
-    hrv_df = aggregate_hrv(hrv_silver_root if hrv_silver_root is not None else silver_root, visit=visit)
-    heart_rate_df, _ = aggregate_heart_rate(
+    hrv_root = hrv_silver_root if hrv_silver_root is not None else silver_root
+    if audit_dir is None:
+        hrv_df = aggregate_hrv(hrv_root, visit=visit)
+    else:
+        hrv_df, hrv_nightly = aggregate_hrv_with_support(hrv_root, visit=visit)
+        hrv_nightly.to_csv(audit_dir / f"hrv_{visit}_support_nightly.csv", index=False)
+    heart_rate_df, hr_nightly = aggregate_heart_rate(
         silver_root,
         recruitment_tracker_path=recruitment_tracker_path,
         visit=visit,
+        min_usable_minutes=hr_min_usable_minutes,
+        min_coverage_fraction=hr_min_coverage_fraction,
     )
+    if audit_dir is not None:
+        hr_nightly.to_csv(audit_dir / f"beliefppg_hr_{visit}_support_nightly.csv", index=False)
     gait_df, _ = aggregate_gait(silver_root, visit=visit,
                               redcap_csv=redcap_csv if redcap_csv is not None else DEFAULT_REDCAP_CSV)
     activity_df = aggregate_activity_intensity(silver_root, visit=visit)
@@ -58,6 +71,9 @@ def aggregate_all(
     redcap_codebook: str | Path | None = None,
     fratup_dir: str | Path | None = DEFAULT_FRATUP_DIR,
     hrv_silver_root: str | Path | None = None,
+    hr_min_usable_minutes: float = DEFAULT_MIN_USABLE_MINUTES,
+    hr_min_coverage_fraction: float = DEFAULT_MIN_COVERAGE_FRACTION,
+    gait_redcap_csv: str | Path | None = None,
 ) -> pd.DataFrame:
     if sleep_method not in AGGREGATION_METHODS:
         raise ValueError(f"sleep_method must be one of {AGGREGATION_METHODS}; got {sleep_method!r}")
@@ -69,7 +85,9 @@ def aggregate_all(
         visit=visit,
         recruitment_tracker_path=recruitment_tracker_path,
         hrv_silver_root=hrv_silver_root,
-        redcap_csv=redcap_csv,
+        redcap_csv=gait_redcap_csv if gait_redcap_csv is not None else redcap_csv,
+        hr_min_usable_minutes=hr_min_usable_minutes,
+        hr_min_coverage_fraction=hr_min_coverage_fraction,
     )
     sensors = _outer_merge_domain_frames([sleep_df, *domain_frames])
     return merge_redcap_with_sensors(clinical_df, sensors, visit=visit) if clinical_df is not None else sensors
@@ -86,6 +104,9 @@ def write_all_exports(
     redcap_codebook: str | Path | None = None,
     fratup_dir: str | Path | None = DEFAULT_FRATUP_DIR,
     hrv_silver_root: str | Path | None = None,
+    hr_min_usable_minutes: float = DEFAULT_MIN_USABLE_MINUTES,
+    hr_min_coverage_fraction: float = DEFAULT_MIN_COVERAGE_FRACTION,
+    gait_redcap_csv: str | Path | None = None,
 ) -> dict[str, tuple[Path, pd.DataFrame]]:
     if sleep_method not in SLEEP_METHOD_CHOICES:
         raise ValueError(f"sleep_method must be one of {SLEEP_METHOD_CHOICES}; got {sleep_method!r}")
@@ -101,7 +122,10 @@ def write_all_exports(
         visit=visit,
         recruitment_tracker_path=recruitment_tracker_path,
         hrv_silver_root=hrv_silver_root,
-        redcap_csv=redcap_csv,
+        redcap_csv=gait_redcap_csv if gait_redcap_csv is not None else redcap_csv,
+        hr_min_usable_minutes=hr_min_usable_minutes,
+        hr_min_coverage_fraction=hr_min_coverage_fraction,
+        audit_dir=output_dir,
     )
 
     outputs: dict[str, tuple[Path, pd.DataFrame]] = {}
@@ -145,8 +169,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Recruitment tracker Excel file used by the BeliefPPG HR aggregation.",
     )
     parser.add_argument("--redcap-csv", default=None, help="Optional REDCap export to add T0 clinical variables and all monthly follow-up observations.")
+    parser.add_argument("--gait-redcap-csv", default=None,
+                        help="Clinical metadata for gait support only; does not merge clinical columns into sensor exports.")
     parser.add_argument("--hrv-silver-root", default=None,
                         help="Separate production ACC+SQA silver root. Legacy HRV inputs are rejected.")
+    parser.add_argument("--hr-min-usable-minutes", type=float, default=DEFAULT_MIN_USABLE_MINUTES,
+                        help="Minimum post-filter observed HR minutes per day/night (default 30).")
+    parser.add_argument("--hr-min-coverage-fraction", type=float, default=DEFAULT_MIN_COVERAGE_FRACTION,
+                        help="Minimum fraction of each full HR period observed (default 0.5).")
     parser.add_argument("--redcap-codebook", default=None, help="Optional verified disease/ATC JSON mapping for the REDCap export.")
     add_fratup_arguments(parser)
     return parser
@@ -164,6 +194,9 @@ def main() -> None:
         redcap_codebook=args.redcap_codebook,
         fratup_dir=args.fratup_dir,
         hrv_silver_root=args.hrv_silver_root,
+        hr_min_usable_minutes=args.hr_min_usable_minutes,
+        hr_min_coverage_fraction=args.hr_min_coverage_fraction,
+        gait_redcap_csv=args.gait_redcap_csv,
     )
     for method, (path, df) in outputs.items():
         print(f"Wrote overall aggregation ({method} sleep): {path} ({len(df)} subjects, {len(df.columns)} columns)")

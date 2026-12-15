@@ -1,5 +1,18 @@
 # Lower-back timestamp quality
 
+Absolute clock interpretation is independent of packet quality. Under
+`utc-acquisition-v1`, `clock_basis` defaults to `italian_setup_fixed`, the accepted
+study assumption of Italian time at setup followed by a fixed offset. The offset
+is recording-specific (+60/+120 minutes), obtained from a setup manifest or an
+explicitly recorded first-sample proxy. Both streams and QC intervals become UTC
+before calibration/alignment. Setup ambiguity, year-2000 resets and invalid
+initial packets reject processing. This assumption is recorded separately from
+manufacturer evidence, which did not establish the study files' clock convention.
+Explicit `unresolved`, verified UTC/fixed-offset and strict Rome-wall modes remain
+available. See [the shared time contract and commands](timestamp_normalization.md).
+The packet policies below retain their existing checks. Their raw-clock events
+and packet anchors remain in provenance; verified output intervals are aware UTC.
+
 The McRoberts reader defaults to `strict`: duplicate or backward timestamps
 reject the recording. A verified recording-side failure can be handled with an
 explicit option in either cohort's lower-back TOML:
@@ -7,6 +20,9 @@ explicit option in either cohort's lower-back TOML:
 ```toml
 [lower_back.timestamps]
 policy = "quarantine_bad_anchors"
+clock_basis = "italian_setup_fixed"
+allow_recording_start_proxy = true
+# setup_manifest = "/absolute/path/to/new_clock_audit/setup_manifest.json"
 ```
 
 This policy never rewrites raw files, sorts samples, shifts timestamps or inserts
@@ -30,7 +46,7 @@ one stream has a bad anchor, observations lacking a valid counterpart are also
 excluded by alignment. The QC record distinguishes packet exclusions from
 unmatched observations. Counter resets and positive time gaps are retained.
 
-For a recovered recording, GGIR and respiration run within continuous observed
+For any recording with gaps or restarts, GGIR and respiration run within continuous observed
 segments and restart at timestamp gaps and recording discontinuities. GGIR uses
 the same matched thresholds and postprocessing within each segment. Its final
 partial 15-minute epoch in each segment stays outside the decisions, as in the

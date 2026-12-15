@@ -59,6 +59,7 @@ def run_heart_rate_pipeline(
     if min_inference_minutes <= 0 or ppg_frequency <= 0 or acc_frequency <= 0:
         raise ValueError("Inference duration and sampling frequencies must be positive.")
     parameters = {k: v for k, v in locals().items() if k != "skip_existing"}
+    parameters["prediction_time_basis"] = "native_ppg_midpoint_indices_v1"
     output_dir = build_heart_rate_output_dir(
         output_root,
         participant=participant,
@@ -132,7 +133,6 @@ def run_heart_rate_pipeline(
         if len(acc) < min_samples or len(ppg) < int(ppg_frequency * 60 * min_inference_minutes):
             continue
 
-        time = acc.index
         hr, uncertainty, time_intervals = infer_hr_uncertainty(
             ppg=ppg.values.reshape(-1, 1),
             ppg_freq=ppg_frequency,
@@ -143,13 +143,18 @@ def run_heart_rate_pipeline(
             continue
         if len(hr) != len(uncertainty) or len(hr) != len(time_intervals):
             raise ValueError("BeliefPPG returned inconsistent output lengths.")
-        # Inference interval bounds are seconds relative to the portion's origin.
+        # BeliefPPG infer_hr maps these nominal seconds to PPG sample indices.
+        # Retain those samples' acquisition instants: adding nominal elapsed
+        # seconds to ACC start loses independent starts and native-rate drift.
         times = np.mean(time_intervals, axis=-1)
-        if not np.isfinite(times).all() or (times < 0).any() or (times > (time[-1]-time[0]).total_seconds()).any():
+        if not np.isfinite(times).all() or (times < 0).any() or (times >= len(ppg)/ppg_frequency).any():
+            raise ValueError("BeliefPPG returned timestamps outside the recording portion.")
+        positions = (times * ppg_frequency).astype(np.int64)
+        if (positions >= len(ppg)).any():
             raise ValueError("BeliefPPG returned timestamps outside the recording portion.")
         hr_all.append(hr)
         uncertainty_all.append(uncertainty)
-        time_hr_all.append(time[0] + pd.to_timedelta(times, unit="s"))
+        time_hr_all.append(ppg.index.take(positions))
 
     if len(hr_all) == 0:
         empty_output = pd.DataFrame(columns=["hr", "uncertainty"])

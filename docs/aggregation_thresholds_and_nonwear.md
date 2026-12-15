@@ -21,8 +21,8 @@ The table below distinguishes those final masks from the daily/window rules.
 | Sleep | GP/Empatica requires at least 85% estimated wrist wear within each guider window, a recognized guider and an identified SPT. | `gp-aggregate-sleep` / `aggregate_sleep()`; final mask in `gp-aggregate-cohorts` | Only qualifying nights contribute to mean/median metrics and night counts; final analysis masks a guider below 3 nights. |
 | Physical activity / activity intensity | A day is valid when wear time is at least `18.0` hours. At least `3` valid days are required by default, and at most the first `7` valid days are retained. | Activity-intensity pipeline before `activity_intensity_summary.csv` is written | The aggregation module reads the pipeline summary and applies no additional hour threshold. |
 | Circadian | Same day rule as activity: at least `18.0` wear hours per day, at least `3` valid days by default, at most the first `7` valid days. | Circadian pipeline before `circadian_metrics.csv` is written | The aggregation module appends the first row of `circadian_metrics.csv`; it applies no additional hour threshold. |
-| Cardio - BeliefPPG heart rate | No additional daily hours threshold. Processing splits at gaps in either sensor, keeps common continuous portions of at least `10 min`, and requires at least `5 min` of samples in each stream for inference. | HR processing and aggregation; final cohort mask | Day HR, night HR and dip each require at least 3 nonmissing day, night or paired estimates respectively. |
-| Cardio - HRV | Selected sleep windows, quiet periods at least `1 min`, `1-5 min` windows with a `1 min` step, and at least `30` beats per window. | HRV processing and aggregation; final cohort mask | Medians across windows per night, then across nights. Each physiological metric requires at least 3 nights with retained data after filtering. |
+| Cardio - BeliefPPG heart rate | Each day/night period needs at least `30` usable post-filter minutes and `50%` coverage of the full period. Processing retains its continuous-portion requirements. | HR aggregation before valid-period counting; final cohort mask | Day HR and night HR each need 3 supported periods. Dipping needs both sides supported and at least 3 pairs. These are provisional study criteria. |
+| Cardio - HRV | Exact `5 min` windows, `1 min` step, at least `30` finite positive cleaned intervals, complete SQA coverage and at most `30 s` flagged time. | HRV processing and aggregation; final cohort mask | Means of accepted windows per night, then median of nightly means. Each metric requires 3 contributing nights; one accepted window suffices per night. Coverage/interpolation QC adds no new exclusions. |
 
 Most thresholds above are defaults in function signatures or CLI arguments, not hard-coded study constants. Gait's `--min-valid-hours` can be changed at aggregation time. Activity and circadian defaults can be changed when calling the wrist pipeline.
 
@@ -252,6 +252,50 @@ BeliefPPG heart rate:
   night IDs are consecutive. Rejected candidate periods retain their bounds and
   `day_period_status` in the returned nightly audit, but contribute neither
   daytime HR nor a dip pair. Nocturnal estimates remain independent.
+- Each geometrically eligible day/night must also have **at least 30 usable
+  minutes AND at least 0.5 coverage**. Equality passes. Both sides must pass for
+  a dip pair. Counts are calculated after this check, then the three-period
+  participant minimum is applied separately to day HR, night HR and dipping.
+  The 30-minute/50% choices are provisional study criteria, not validated
+  BeliefPPG thresholds. The existing within-period HR median +/- 3-IQR filter
+  remains specific to BeliefPPG HR; HRV does not use it.
+
+#### HR support calculation and exports
+
+Only finite positive HR estimates remaining after the within-period filter
+contribute usable time. Repeated timestamps are collapsed to their median
+before filtering and estimating HR. A BeliefPPG output represents a two-second
+interval centered on its timestamp after the existing time shift. Coverage is
+the union of these cells, clipped to the full day/night bounds; gaps are never
+filled and sparse timestamps never imply a slower output cadence. Segmentation
+uses half-open periods `[start, end)`. This is usable HR coverage, not an
+estimate of wrist wear or raw PPG coverage. Visit trimming remains in force.
+
+Participant QC includes `hr_day_usable_minutes_min`,
+`hr_day_usable_minutes_median`, `hr_day_coverage_fraction_min`,
+`hr_day_coverage_fraction_median`, and their `hr_night_*` counterparts. These
+summarize the periods contributing to that HR metric before the participant
+three-period mask. `hr_n_rejected_days` and `hr_n_rejected_nights` count
+geometrically eligible periods rejected for missing HR or insufficient support;
+they do not count missing preceding days or nonconsecutive-night intervals.
+
+`hr_support_rule=hr_period_coverage_v1`, `hr_support_min_usable_minutes`,
+`hr_support_min_coverage_fraction` and `hr_support_sample_seconds` record the
+policy. All QC survives the three-period mask. No contributing periods means
+missing minimum/median QC, rather than a fictitious zero-coverage contribution.
+
+Standalone HR and overall exports save `beliefppg_hr_<visit>_support_nightly.csv`.
+It includes usable minutes, full period minutes, coverage fraction, usable
+estimate counts and `hr_day_support_status` / `hr_night_support_status`.
+Rejection reasons include `no_usable_hr`, `insufficient_minutes`, and
+`insufficient_coverage`; multiple reasons are separated by semicolons. Bounds
+and coverage remain visible even when the estimate is withheld. The standalone
+writer also saves `beliefppg_hr_<visit>_aggregation.json`.
+
+The standalone options are `--min-usable-minutes`, `--min-coverage-fraction`
+and `--sample-interval-seconds` (default 2; change only for known different HR
+output intervals). Overall exports accept `--hr-min-usable-minutes` and
+`--hr-min-coverage-fraction`. Thresholds default to 30 and 0.5 in both paths.
 
 HRV:
 
@@ -269,6 +313,42 @@ The HRV silver root is separate. Supply `--hrv-silver-root` to overall aggregati
 when other sensors live in the original root. Production aggregation rejects
 legacy HRV files rather than silently mixing methods. Historical extraction
 remains available only with explicit `method = "legacy"`.
+
+#### HRV support calculation and exports
+
+Coverage uses the union of accepted five-minute windows divided by the full
+selected SPT duration, including wake inside it. Overlapping windows count time
+once; gaps stay uncovered. Datetimes are compared as physical UTC instants,
+including across daylight-saving changes. Aggregation requires the accepted
+window bounds/interpolation fractions and `hrv_nightly_summary.csv` with
+unique nightly SPT bounds. Missing or inconsistent evidence raises an error.
+Existing production ACC+SQA outputs contain this evidence; no signal rerun is
+needed. Accepted rows with nonfinite physiological metrics are rejected as
+inconsistent exports.
+
+The participant fields are:
+
+| QC field | Definition |
+| --- | --- |
+| `hrv_retained_minutes_total` | Sum of each contributing night's unique retained minutes. Zero when no windows are accepted. |
+| `hrv_retained_minutes_per_night_min`, `hrv_retained_minutes_per_night_median` | Minimum and median unique minutes across contributing nights. |
+| `hrv_coverage_fraction_per_night_min`, `hrv_coverage_fraction_per_night_median` | Minimum and median retained-time/SPT fraction across contributing nights. |
+| `hrv_n_windows_per_night_min`, `hrv_n_windows_per_night_median` | Minimum and median accepted-window counts across contributing nights. These counts are not independent observation counts. |
+| `hrv_interpolated_fraction_nightly_median` | Median across nights of each night's median accepted-window interpolated-interval fraction. Each night has equal weight. |
+| `hrv_interpolated_fraction_window_max` | Largest interpolated-interval fraction in any accepted window. |
+
+Interpolation QC summarizes the saved `interpolated_fraction` of cleaned
+intervals; overlapping windows may contain the same intervals. These fractions
+are explicitly window-based, not a deduplicated cohort count of interpolated
+IBIs or a fraction of elapsed time. There is no additional interpolation cap,
+coverage cutoff or minimum window count for HRV. The physiology estimates and
+their existing three-night rule are unchanged.
+
+QC remains available below three contributing nights. With no contributing
+nights, minimum/median/maximum QC is missing. Standalone HRV and overall exports
+save `hrv_<visit>_support_nightly.csv` for contributing nights. All selected
+nights, including zero-window and failed nights, remain in the upstream
+`hrv_nightly_summary.csv` audit.
 
 Neither cardio path uses the wrist nonwear table directly, and neither imputes nonwear periods as wearable time.
 

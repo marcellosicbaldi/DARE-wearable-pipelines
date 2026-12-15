@@ -66,9 +66,11 @@ class ComparisonTests(unittest.TestCase):
             self.assertEqual(len(local), 301)
             pd.DataFrame({"ppg": np.arange(len(index))}, index=index.tz_localize(None)).to_parquet(root/"ppg.parquet")
             raw = comparison.read_signal_range(root/"ppg.parquet", start+pd.Timedelta(seconds=10),
-                                                start+pd.Timedelta(seconds=20), "Europe/Rome")
+                                                start+pd.Timedelta(seconds=20), "Europe/Rome",
+                                                allow_legacy_clock=True)
             self.assertEqual(raw.ppg.tolist(), list(range(10, 20)))
-            self.assertEqual(str(raw.index.tz), "Europe/Rome")
+            self.assertEqual(str(raw.index.tz), "UTC")
+            self.assertIn("unverified", raw.attrs["time_basis"])
 
 
 if __name__ == "__main__":

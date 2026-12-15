@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from dare_wearables.wrist.sleep.classifier import SleepNetOptions, validate_algorithm
 from pathlib import Path
 from typing import Any
 
@@ -111,6 +112,8 @@ class RavennaSleepConfig:
     return_epoch_outputs: bool = True
     return_intermediates: bool = True
     require_subject_id_prefix: bool = True
+    sleep_wake_algorithm: str = "vh2015"
+    sleepnet: SleepNetOptions = field(default_factory=SleepNetOptions)
 
     @classmethod
     def from_toml(cls, config_path: str | Path) -> "RavennaSleepConfig":
@@ -134,6 +137,8 @@ class RavennaSleepConfig:
             timezone=section.get("timezone", "Europe/Rome"),
             nonwear_method=section.get("nonwear_method", "vanhees2013"),
             participant=section.get("participant"),
+            sleep_wake_algorithm=validate_algorithm(section.get("sleep_wake_algorithm", "vh2015")),
+            sleepnet=SleepNetOptions.from_mapping(section.get("sleepnet")),
             return_epoch_outputs=bool(section.get("return_epoch_outputs", True)),
             return_intermediates=bool(section.get("return_intermediates", True)),
             require_subject_id_prefix=bool(section.get("require_subject_id_prefix", True)),
@@ -155,6 +160,8 @@ class EmpaticaSleepConfig:
     participant: str | None = None
     return_epoch_outputs: bool = True
     return_intermediates: bool = True
+    sleep_wake_algorithm: str = "vh2015"
+    sleepnet: SleepNetOptions = field(default_factory=SleepNetOptions)
 
     @classmethod
     def from_toml(cls, config_path: str | Path) -> "EmpaticaSleepConfig":
@@ -177,6 +184,8 @@ class EmpaticaSleepConfig:
             parquet_engine=section.get("parquet_engine", "fastparquet"),
             nonwear_method=section.get("nonwear_method", "empatica_detach"),
             participant=section.get("participant"),
+            sleep_wake_algorithm=validate_algorithm(section.get("sleep_wake_algorithm", "vh2015")),
+            sleepnet=SleepNetOptions.from_mapping(section.get("sleepnet")),
             return_epoch_outputs=bool(section.get("return_epoch_outputs", True)),
             return_intermediates=bool(section.get("return_intermediates", True)),
         )

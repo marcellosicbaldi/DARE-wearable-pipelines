@@ -2,6 +2,66 @@
 
 ## Unreleased
 
+- Preserve UTC in GGIR window/bout exports across Polars and Parquet boundaries.
+  Export TIB observed/unknown coverage for every recording, including empty
+  tables, without changing detector or TIB decisions. Add verified metadata-only
+  derivatives of frozen runs and bounded wrist/back DST comparison commands.
+
+- Adopt the McRoberts study policy of Italian time at setup, then a fixed
+  per-recording offset. Prefer source-bound setup manifests, explicitly audit
+  recording-start proxies, preserve strict/quarantine checks and reject invalid
+  setup anchors. Keep bounded reads on the original setup offset, protect legacy
+  output roots and invalidate caches/frozen runs when setup manifests change.
+  Align annotation diaries with UTC signals and retain offsets in saved labels.
+  Prepare the integrated pipeline on updated main with separate review commits;
+  keep source checkouts and private/executed notebooks intact.
+
+- Add a user-run Empatica follow-up notebook and explicit-selection runner for
+  reconstructed inputs: full-recording pilots, shared sleep/circadian/activity,
+  heart rate, HRV from new SPTs, subset exports and separate optional model runs.
+  Protect existing output roots, validate UTC provenance and verify dependency
+  outputs before resuming or aggregating; keep lower-back timing separate.
+  Map BeliefPPG prediction midpoints onto native PPG acquisition indices, following
+  its sample-index convention, and invalidate older HR completion signatures.
+
+- Establish `utc-acquisition-v1` before analysis across Empatica and McRoberts.
+  Reconstruct native Empatica streams from UTC microsecond acquisition anchors,
+  audit file offsets and exact/conflicting duplicates, and exclude unresolved
+  overlapping support without interpolation. Support explicit McRoberts clock
+  conventions while preserving strict/quarantine packet handling. Keep Rome calendar
+  semantics, 23/25-hour days, elapsed 168-hour caps, UTC predictions, unknown-time
+  audits and timestamp-policy cache isolation. Add read-only audits, selected
+  reconstruction commands and DST/gap/restart regressions. Historical inputs and
+  results remain immutable; migration uses new roots.
+
+- Add an optional shared SleepNet classifier and user-run GP/Empatica T0
+  comparison notebook. Five consecutive minutes of SleepNet sleep establish
+  boundaries; raw epoch labels inside them determine metrics. Preserve VH2015
+  defaults, isolate outputs, pin external model assets and audit missingness.
+  Supply each guider's final VH2015 SPT as SleepNet context without padding;
+  retain separate guider predictions and mark outside-window epochs unscored.
+  Compute metrics from scored epochs despite gaps, retain coverage flags, and
+  support read-only recalculation from saved pilot predictions.
+  Add an all-subject T0 batch with diary-first nightly selection and HDCZA
+  fallback, matched VH2015 SPT inputs, resumable subjects and automatic plots.
+  Recalculate saved SleepNet labels in fixed common VH2015 SPTs, without a
+  minimum SleepNet sleep bout; separate total/interior wake and preserve the
+  original metrics. Pin the explorer to derived common-SPT tables and boundaries.
+
+- Add EmbracePlus AVRO-to-Parquet conversion with a configurable notebook,
+  shared reader and GP imports, per-record validation and conversion reports.
+  Move the unchanged signal resampling helper into the common package while
+  preserving historical lower-back imports.
+
+- Export HRV participant support from unique accepted-window time, full-SPT
+  coverage and saved interpolation fractions; preserve QC below three nights
+  without adding HRV exclusions. Add contributing-night support audits.
+- Require at least 30 usable minutes and 50% full-period coverage for BeliefPPG
+  day/night HR, with both sides required for dipping. Count post-filter unique
+  two-second output cells, retain rejection reasons and participant support QC,
+  expose configurable provisional study thresholds, and save nightly audits
+  from standalone and overall aggregation.
+
 - Promote ACC+SQA HRV to the default configuration, CLI and direct Python API.
   Production aggregation uses untrimmed nightly means and participant medians
   with three valid nights, retains zero values and all subjects, and rejects

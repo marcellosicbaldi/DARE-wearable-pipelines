@@ -29,7 +29,7 @@ class AssessmentWindowTests(unittest.TestCase):
                     source = root / "bronze/900001/T0/McRoberts/invented.omx"
                     source.parent.mkdir(parents=True)
                     source.write_bytes(b"Invented recording; raw reader is mocked.")
-                    start = pd.Timestamp("2024-01-01")
+                    start = pd.Timestamp("2024-01-01", tz="UTC")
                     times = pd.date_range(start, periods=6000, freq="10ms").append(
                         pd.date_range(start + pd.Timedelta(hours=second_hour), periods=6000, freq="10ms"))
                     raw = pd.DataFrame({"datetime": times, "ax": 0., "ay": 0., "az": 1.,

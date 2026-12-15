@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from dare_wearables.common.autocalibrate import autocalibrate
+from dare_wearables.common.time import utc_index
 from dare_wearables.lower_back.io.mcroberts_loader import read_dp7_as_dataframe_fast
 from dare_wearables.lower_back.nonwear.respiration import RespirationOptions, override_frame
 from dare_wearables.lower_back.nonwear.ggir2023 import NonwearOptions, detect_nonwear
@@ -93,14 +94,9 @@ def preprocess_lowerback_file(
         }
     )
 
-    timestamp_series = pd.Series(df["datetime"].to_numpy(copy=False), index=df.index)
-    df["is_valid"] = ~timestamp_series.duplicated() & (timestamp_series >= timestamp_series.cummax())
-    len_original = len(df)
-    df = df[df["is_valid"]].drop(columns="is_valid").copy()
-
-    if verbose:
-        dropped = len_original - len(df)
-        print(f"Found {dropped} bad timestamps ({np.round(dropped / sample_rate_hz / 60, 3)} minutes)")
+    df["datetime"] = utc_index(df["datetime"], role="McRoberts ingestion")
+    if df.datetime.duplicated().any() or not df.datetime.is_monotonic_increasing:
+        raise ValueError("Unresolved McRoberts timestamp sequence; no samples sorted or silently dropped.")
 
     if protocol_hours is not None and not df.empty:
         # Match the reviewed benchmark's elapsed seven-day window. Missing time
@@ -149,14 +145,14 @@ def preprocess_lowerback_file(
             **diagnostics,
         }
 
-    accel_pl = pl.DataFrame(
+    accel_pl = pl.from_pandas(pd.DataFrame(
         {
-            "ts": df["datetime"].to_numpy(copy=False),
+            "ts": df["datetime"],
             "x": df["acc_x"].to_numpy(copy=False),
             "y": df["acc_y"].to_numpy(copy=False),
             "z": df["acc_z"].to_numpy(copy=False),
         }
-    )
+    ))
 
     calibration = autocalibrate(
         accel_pl,
@@ -173,14 +169,14 @@ def preprocess_lowerback_file(
         df["acc_x"] = calibrated_df["x_cal"].to_numpy()
         df["acc_y"] = calibrated_df["y_cal"].to_numpy()
         df["acc_z"] = calibrated_df["z_cal"].to_numpy()
-        accel_pl = pl.DataFrame(
+        accel_pl = pl.from_pandas(pd.DataFrame(
             {
-                "ts": df["datetime"].to_numpy(copy=False),
+                "ts": df["datetime"],
                 "x": df["acc_x"].to_numpy(copy=False),
                 "y": df["acc_y"].to_numpy(copy=False),
                 "z": df["acc_z"].to_numpy(copy=False),
             }
-        )
+        ))
 
     if nonwear.method == "ggir_2023_matched":
         segment_kwargs = {"segment_bounds": segments} if segments is not None else {}

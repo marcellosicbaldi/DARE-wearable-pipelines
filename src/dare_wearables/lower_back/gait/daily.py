@@ -2,6 +2,7 @@
 from pathlib import Path
 import numpy as np
 import pandas as pd
+from dare_wearables.common.time import local_labels
 
 WB_COLUMNS = ["start", "end", "duration_s", "n_strides", "stride_duration_s",
               "cadence_spm", "stride_length_m", "walking_speed_mps", "n_raw_initial_contacts", "n_turns"]
@@ -33,7 +34,7 @@ def run_daily_gait(df, *, subject, cohort, sensor_height_m, save_folder, process
             raise ValueError("Gait input requires unique, increasing datetime timestamps.")
         if "wear" not in df or df.wear.isna().any() or not df.wear.isin([True, False]).all():
             raise ValueError("Gait input requires a complete boolean wear mask.")
-        for day_number, (date, day) in enumerate(df.groupby(df.index.date), start=1):
+        for day_number, (date, day) in enumerate(df.groupby(local_labels(df.index) if df.index.tz else df.index.date), start=1):
             # The lower-back protocol is 100 Hz; reject mismatched rates instead of
             # reporting incorrect wear hours. Gaps form separate processing segments.
             delta = day.index.to_series().diff().dt.total_seconds()

@@ -21,7 +21,7 @@ from dare_wearables.lower_back.preprocessing import _build_wear_mask_from_nonwea
 class IntegrationTests(unittest.TestCase):
     def frame(self, seconds=125, start="2024-01-01 12:00:00", frequency=19 / 60):
         t = np.arange(seconds * 100) / 100
-        return pd.DataFrame({"datetime": pd.date_range(start, periods=len(t), freq="10ms"),
+        return pd.DataFrame({"datetime": pd.date_range(start, periods=len(t), freq="10ms", tz="Europe/Rome").tz_convert("UTC"),
                              "gyr_x": 0., "gyr_y": .06 * np.sin(2 * np.pi * frequency * t),
                              "gyr_z": 0., "wear": False})
 

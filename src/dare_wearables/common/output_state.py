@@ -5,6 +5,7 @@ from pathlib import Path
 
 
 def signature(parameters, inputs):
+    from .time import TIME_POLICY
     # Stat identity avoids reading multi-gigabyte sensor files a second time.
     files = []
     for item in inputs:
@@ -14,7 +15,8 @@ def signature(parameters, inputs):
             p = Path(item).resolve()
             stat = p.stat() if p.exists() else None
             files.append((str(p), None if stat is None else (stat.st_size, stat.st_mtime_ns)))
-    encoded = json.dumps({"revision": 1, "parameters": parameters, "inputs": files}, default=str, sort_keys=True)
+    encoded = json.dumps({"revision": 2, "time_policy": TIME_POLICY, "parameters": parameters,
+                          "inputs": files}, default=str, sort_keys=True)
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
