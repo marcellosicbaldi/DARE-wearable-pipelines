@@ -1,4 +1,4 @@
-"""Conservative belt-inversion correction shared by gait and posture.
+"""Conservative belt-inversion correction for posture/TIB and explicit legacy gait.
 
 The belt is assumed to preserve the face toward the body. Its allowed states
 are identity and a 180-degree rotation about PA: diag(-1, -1, +1). There is no
@@ -180,6 +180,7 @@ def correct_belt_inversion(data, *, options=None, walking_detector=None):
                         "correction_end": index[end-1]+pd.Timedelta(seconds=1/fs),
                         "wear_seconds": (end-start)/fs, **decision})
     out = data.copy()
+    out.attrs["orientation_basis"] = "episode_corrected"
     positions = out.columns.get_indexer(FLIPPED_COLUMNS)
     if (positions < 0).any():
         raise ValueError("Inversion correction requires both accelerometer and gyroscope triads.")

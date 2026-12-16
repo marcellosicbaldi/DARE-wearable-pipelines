@@ -40,3 +40,8 @@ policy = "strict" # or "quarantine_bad_anchors"
 clock_basis = "italian_setup_fixed"
 allow_recording_start_proxy = true
 # setup_manifest = "/absolute/path/to/new_clock_audit/setup_manifest.json"
+
+# Separate, pinned MobGap environment; this correction is used only for gait.
+[lower_back.gait]
+engine = "mobgap_trust_gravity"
+worker_python = "~/dare-envs/gait/bin/python"

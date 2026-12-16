@@ -1,4 +1,5 @@
 include README.md CHANGELOG.md requirements.txt .gitignore MANIFEST.in uv.lock .python-version THIRD_PARTY_NOTICES.md
+include requirements-gait-worker.txt
 include LICENSE*
 recursive-include licenses *.txt
 recursive-include .github *.yml

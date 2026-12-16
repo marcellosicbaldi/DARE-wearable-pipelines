@@ -9,6 +9,7 @@ from dare_wearables.lower_back.nonwear.respiration import RespirationOptions
 from dare_wearables.lower_back.nonwear.ggir2023 import NonwearOptions
 from dare_wearables.lower_back.io.timestamp_quality import TimestampOptions
 from dare_wearables.lower_back.orientation import OrientationOptions
+from dare_wearables.lower_back.gait.options import GaitOptions
 
 try:
     import tomllib
@@ -208,6 +209,7 @@ class LowerBackConfig:
     nonwear: NonwearOptions = field(default_factory=NonwearOptions)
     timestamps: TimestampOptions = field(default_factory=TimestampOptions)
     orientation: OrientationOptions = field(default_factory=OrientationOptions)
+    gait: GaitOptions = field(default_factory=GaitOptions)
 
     @classmethod
     def from_toml(cls, config_path: str | Path) -> "LowerBackConfig":
@@ -236,6 +238,7 @@ class LowerBackConfig:
             nonwear=NonwearOptions.from_mapping(section.get("nonwear")),
             timestamps=TimestampOptions.from_mapping(section.get("timestamps")),
             orientation=OrientationOptions.from_mapping(section.get("orientation")),
+            gait=GaitOptions.from_mapping(section.get("gait")),
         )
 
 

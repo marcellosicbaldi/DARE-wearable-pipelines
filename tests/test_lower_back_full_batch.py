@@ -13,6 +13,7 @@ from dare_wearables.lower_back import batch
 from dare_wearables.lower_back.nonwear.ggir2023 import NonwearOptions
 from dare_wearables.lower_back.nonwear.respiration import RespirationOptions
 from fallspredict_gp_pipeline.config import LowerBackConfig
+from dare_wearables.lower_back.gait.options import GaitOptions
 
 
 class FullBatchTests(unittest.TestCase):
@@ -22,6 +23,7 @@ class FullBatchTests(unittest.TestCase):
             (folder/'invented.omx').write_bytes(b'invented OMX, never decoded')
         metadata=root/'metadata.csv';metadata.write_text('invented metadata\n')
         return LowerBackConfig(bronze_root=root/'bronze',silver_root=root/'new_runs',redcap_csv=metadata,
+            gait=GaitOptions(engine="legacy"),
             visits=['T0','T1'],min_size_bytes=1,save_omx_to_parquet=False,protocol_hours=168.,
             nonwear=NonwearOptions(window_seconds=1800.,step_seconds=60.),
             respiration=RespirationOptions(enabled=True,window_seconds=30.,min_nonwear_bout_seconds=900.))

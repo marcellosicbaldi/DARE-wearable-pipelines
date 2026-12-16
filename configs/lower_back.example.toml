@@ -1,4 +1,4 @@
-# Reviewed GP T0 production profile: selected nonwear and inversion only.
+# Reviewed GP T0 profile: UTC ingestion, selected nonwear, upstream gait and posture inversion.
 # Copy to lower_back.local.toml and set absolute private paths.
 # Use scripts/run_lower_back_dataset.py for isolated, resumable cohort runs.
 [lower_back]
@@ -47,3 +47,8 @@ policy = "quarantine_bad_anchors"
 clock_basis = "italian_setup_fixed" # study assumption: Rome time at setup, then fixed offset
 allow_recording_start_proxy = true # recorded as a proxy in provenance
 # setup_manifest = "/absolute/path/to/new_clock_audit/setup_manifest.json"
+
+# Separate, pinned MobGap environment; this correction is used only for gait.
+[lower_back.gait]
+engine = "mobgap_trust_gravity"
+worker_python = "~/dare-envs/gait/bin/python"

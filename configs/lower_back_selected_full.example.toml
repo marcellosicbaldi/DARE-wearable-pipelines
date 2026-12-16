@@ -38,3 +38,8 @@ min_peak_to_background_db = 6.0
 
 [lower_back.timestamps]
 policy = "quarantine_bad_anchors"
+
+# Separate, pinned MobGap environment; this correction is used only for gait.
+[lower_back.gait]
+engine = "mobgap_trust_gravity"
+worker_python = "~/dare-envs/gait/bin/python"

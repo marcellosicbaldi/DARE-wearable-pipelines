@@ -28,6 +28,8 @@ from dare_wearables.lower_back.io.clock import clock_configuration
 from dare_wearables.lower_back.nonwear.ggir2023 import NonwearOptions
 from dare_wearables.lower_back.nonwear.respiration import RespirationOptions, RespirationSettings
 from dare_wearables.lower_back.orientation import OrientationOptions
+from dare_wearables.lower_back.gait.options import GaitOptions
+from dare_wearables.lower_back.gait.production import probe as gait_runtime
 
 
 @dataclass
@@ -47,6 +49,7 @@ class _RunConfig:
     nonwear: NonwearOptions
     timestamps: TimestampOptions
     orientation: OrientationOptions
+    gait: GaitOptions
 
 
 def _decode(values):
@@ -61,6 +64,7 @@ def _decode(values):
     values["nonwear"] = NonwearOptions(**values["nonwear"])
     values["timestamps"] = TimestampOptions(**values["timestamps"])
     values["orientation"] = OrientationOptions.from_mapping(values.get("orientation"))
+    values["gait"] = GaitOptions.from_mapping(values.get("gait"))
     return _RunConfig(**values)
 
 
@@ -100,6 +104,7 @@ def _validate(config):
     config.respiration.validate(100.)
     config.timestamps.validate()
     config.orientation.validate()
+    config.gait.validate()
     if not config.respiration.enabled:
         raise ValueError("Enable respiration for this full nonwear-profile run.")
     if not config.run_gait or not config.run_time_in_bed:
@@ -151,6 +156,7 @@ def prepare(config):
     plan = {"schema": 1, "created_at_utc": datetime.now(timezone.utc).isoformat(),
             "config": json.loads(json.dumps(asdict(config), default=str)),
             "clock_configuration": clock_configuration(config.timestamps),
+            "gait_runtime": gait_runtime(config.gait),
             "recordings": records, "sources": source_hashes(), "dependencies": dependencies(),
             "python": list(sys.version_info[:3]), "git": _git_state(),
             "metadata_identity": signature({}, [config.redcap_csv]), "metadata_sha256": _digest(config.redcap_csv),
@@ -176,6 +182,8 @@ def _plan(run):
         raise ValueError("Processing code or environment changed; restore the frozen revision or create a new run.")
     config = _decode(plan["config"])
     _validate(config)
+    if plan.get("gait_runtime") != gait_runtime(config.gait):
+        raise ValueError("Gait policy or worker environment changed; create a new run.")
     if plan.get("clock_configuration") != clock_configuration(config.timestamps):
         raise ValueError("Clock policy or setup manifest changed; create a new run.")
     if signature({}, [config.redcap_csv]) != plan["metadata_identity"] or _digest(config.redcap_csv) != plan["metadata_sha256"]:
@@ -232,6 +240,8 @@ def process_record(run, index):
     if signature({}, [item["source"]]) != item["identity"]:
         raise ValueError("Raw recording changed during processing.")
     _required(folder, item, config.save_omx_to_parquet)
+    if config.gait.engine == "mobgap_trust_gravity" and not (folder/"gait/gait_manifest.json").is_file():
+        raise ValueError("Production gait completion manifest is missing.")
     from dare_wearables.lower_back.nonwear.audit import audit_signature, output_record
     key, _ = audit_signature(item["source"], config.respiration, config.nonwear, config.timestamps,
                              protocol_hours=config.protocol_hours)

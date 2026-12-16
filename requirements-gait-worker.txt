@@ -1,0 +1,42 @@
+# Independently pinned gait worker; install in a separate Python 3.11 environment.
+# The main study environment retains its existing locked dependencies.
+certifi==2026.11.20
+charset-normalizer==3.5.3
+cloudpickle==3.1.3
+contourpy==1.3.3
+cycler==0.12.1
+et_xmlfile==2.0.0
+fonttools==4.69.1
+idna==3.22
+joblib==1.6.0
+kiwisolver==1.5.1
+llvmlite==0.50.0
+matplotlib==3.11.2
+mobgap @ git+https://github.com/mobilise-d/mobgap.git@e520f335aaa56d5e32c7ad0979825275a9ddccf2
+numba==0.68.0
+numpy==1.26.4
+openpyxl==3.1.5
+packaging==26.4
+pandas==3.0.6
+pillow==13.0.0
+pip==24.0
+platformdirs==4.15.1
+polars==1.37.1
+polars-runtime-32==1.37.1
+pooch==1.9.0
+pyarrow==23.0.0
+pyparsing==3.3.4
+python-dateutil==4.0.0
+python-dotenv==1.2.4
+PyWavelets==1.9.0
+requests==2.34.2
+scikit-learn==1.6.1
+scipy==1.17.0
+seaborn==0.13.2
+setuptools==79.0.1
+threadpoolctl==3.8.0
+tpcp==3.9.0
+tqdm==4.70.2
+tzdata==2026.6
+urllib3==2.8.1
+xxhash==4.1.0
