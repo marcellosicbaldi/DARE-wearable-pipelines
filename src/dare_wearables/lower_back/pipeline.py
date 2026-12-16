@@ -24,6 +24,9 @@ from dare_wearables.lower_back.orientation import (
 )
 
 
+from dare_wearables.lower_back.gait.options import GaitOptions
+
+
 MIN_SIZE = 300 * 1024 * 1024
 
 acc_cols = ["acc_x", "acc_y", "acc_z"]
@@ -78,7 +81,13 @@ def apply_orientation_correction(df):
 
 
 def run_gait_pipeline(df, *, subject, cohort, sensor_height_m, save_folder, process_gait_data_fn=None,
-                      participant_height_m=None):
+                      participant_height_m=None, gait_options=None):
+    options = gait_options or GaitOptions()
+    options.validate()
+    if process_gait_data_fn is None and options.engine == 'mobgap_trust_gravity':
+        from dare_wearables.lower_back.gait.production import run_calibrated
+        return run_calibrated(df, subject=subject, cohort=cohort, sensor_height_m=sensor_height_m,
+            participant_height_m=participant_height_m, save_folder=save_folder, options=options)
     from dare_wearables.lower_back.gait.daily import run_daily_gait
     if process_gait_data_fn is None:
         from dare_wearables.lower_back.gait.functions import process_gait_data
@@ -196,6 +205,7 @@ def run_from_config(config: LowerBackOptions) -> None:
         nonwear=getattr(config, "nonwear", None),
         timestamps=getattr(config, "timestamps", None),
         orientation=getattr(config, "orientation", None),
+        gait=getattr(config, "gait", None),
     )
 
 
@@ -216,11 +226,14 @@ def main(
     nonwear=None,
     timestamps=None,
     orientation=None,
+    gait=None,
 ) -> None:
     from dare_wearables.lower_back.nonwear.ggir2023 import NonwearOptions, prepare_runtime
     nonwear = nonwear or NonwearOptions()
     orientation = orientation or OrientationOptions()
     orientation.validate()
+    gait = gait or GaitOptions()
+    gait.validate()
     prepare_runtime(nonwear)
     if timestamps is not None:
         timestamps.validate()
@@ -297,15 +310,18 @@ def main(
             df = df.set_index("datetime").copy()
             print(f"Duration: {np.round(len(df) / 100 / 60 / 60 / 24, 2)} days")
 
-            # One binary mounting decision is shared by gait and lying. Fit
-            # before TIB's optional wear filling; never estimate tilt or use
-            # lying/nonwear as evidence of a device inversion.
-            df, inversion_qc, walking_evidence, inversion_summary = correct_belt_inversion(
-                df, options=orientation)
-            write_orientation_qc(preprocessed_folder / "orientation", inversion_qc,
-                                 walking_evidence, inversion_summary)
-            print(f"Inversion correction: {inversion_summary['status_counts']}; "
-                  f"uncertain wear {inversion_summary['uncertain_wear_hours']:.2f} h")
+            # Gait takes calibrated sensor axes; posture/TIB owns a separate
+            # episode-corrected copy. No episode correction is run for gait-only
+            # upstream jobs.
+            gait_input = df if run_gait and gait.engine == "mobgap_trust_gravity" else None
+            inversion_qc = None
+            if run_time_in_bed or (run_gait and gait.engine == "legacy"):
+                df, inversion_qc, walking_evidence, inversion_summary = correct_belt_inversion(
+                    df, options=orientation)
+                write_orientation_qc(preprocessed_folder / "orientation", inversion_qc,
+                                     walking_evidence, inversion_summary)
+                print(f"Posture inversion correction: {inversion_summary['status_counts']}; "
+                      f"uncertain wear {inversion_summary['uncertain_wear_hours']:.2f} h")
 
             if run_gait:
                 sub = subject.lstrip("0").strip()
@@ -316,13 +332,14 @@ def main(
                 print(f"Sensor height: {sensor_height} m")
                 print(f"Cohort: {sub_cohort}")
                 run_gait_pipeline(
-                    df.copy(),
+                    (gait_input if gait_input is not None else df).copy(),
                     subject=subject,
                     cohort=sub_cohort,
                     sensor_height_m=sensor_height,
                     participant_height_m=participant_height,
                     save_folder=str(preprocessed_folder / "gait"),
-                    process_gait_data_fn=process_gait_data,
+                    process_gait_data_fn=process_gait_data if gait.engine == "legacy" else None,
+                    gait_options=gait,
                 )
 
             if run_time_in_bed:

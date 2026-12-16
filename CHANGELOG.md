@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Route production gait through the pinned official MobGap pipeline with Ionescu
+  detection and trust_gravity in a separate environment. Preserve calibrated
+  sensor axes for gait and keep episode correction on the posture/TIB path.
+  Retire the local stride-edge exclusion from the production path, retain study
+  aggregation/counting/support conventions, export aware UTC native results and
+  uncertainty, and freeze worker code/model/dependency identities in new runs.
+  Refuse existing standalone outputs and publish only verified complete results.
+
 - Preserve UTC in GGIR window/bout exports across Polars and Parquet boundaries.
   Export TIB observed/unknown coverage for every recording, including empty
   tables, without changing detector or TIB decisions. Add verified metadata-only

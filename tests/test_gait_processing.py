@@ -31,7 +31,9 @@ class GaitProcessingTests(unittest.TestCase):
         for pkg in PACKAGES:
             with self.subTest(package=pkg), tempfile.TemporaryDirectory() as tmp:
                 entry = importlib.import_module(pkg + '.lower_back.pipeline').run_gait_pipeline
-                entry(recording(count=3000), subject='900001', cohort='HA', sensor_height_m=1., save_folder=tmp)
+                from dare_wearables.lower_back.gait.options import GaitOptions
+                entry(recording(count=3000), subject='900001', cohort='HA', sensor_height_m=1., save_folder=tmp,
+                      gait_options=GaitOptions(engine='legacy'))
                 daily = pd.read_csv(Path(tmp)/'900001_day_aggregation.csv')
                 self.assertEqual(daily.processing_status.iloc[0], 'completed')
                 self.assertEqual(daily.step_count.iloc[0], 0)

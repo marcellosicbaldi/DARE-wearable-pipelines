@@ -4,6 +4,7 @@ from dare_wearables.lower_back.nonwear.respiration import RespirationOptions
 from dare_wearables.lower_back.nonwear.ggir2023 import NonwearOptions
 from dare_wearables.lower_back.io.timestamp_quality import TimestampOptions
 from dare_wearables.lower_back.orientation import OrientationOptions
+from dare_wearables.lower_back.gait.options import GaitOptions
 from typing import Protocol
 
 
@@ -18,6 +19,7 @@ class LowerBackOptions(Protocol):
     run_gait: bool
     run_time_in_bed: bool
     timestamps: TimestampOptions
+    gait: GaitOptions
     orientation: OrientationOptions
     nonwear: NonwearOptions
     respiration: RespirationOptions

@@ -33,6 +33,12 @@ jobs:
         run: uv sync --locked --extra heart-rate
       - name: Check dependency metadata
         run: uv pip check
+      - name: Install the independently pinned gait worker
+        run: |
+          gait_python="$RUNNER_TEMP/gait-env/bin/python"
+          uv venv --python 3.11 "$RUNNER_TEMP/gait-env"
+          uv pip install --python "$gait_python" -r requirements-gait-worker.txt
+          echo "DARE_GAIT_TEST_PYTHON=$gait_python" >> "$GITHUB_ENV"
       - name: Check publication contents
         run: uv run --no-sync python scripts/check_publication.py
       - name: Run synthetic regressions

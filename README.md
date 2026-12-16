@@ -165,6 +165,10 @@ inference interpreter because its NumPy requirements differ from this project's
 pins. See [setup, boundary rules and output interpretation](docs/wav2sleep.md).
 
 The reviewed GP T0 profile is explicit in `configs/lower_back.example.toml`.
+Gait uses the independently pinned MobGap worker with Ionescu detection and
+`trust_gravity`; configure its interpreter before starting a run. Posture/TIB
+keeps its separate episode correction. See [production gait setup and
+versioned outputs](docs/gait_production.md).
 For a new isolated cohort run, copy it to the ignored local configuration and
 use the batch launcher:
 

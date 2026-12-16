@@ -153,9 +153,10 @@ class GaitOrientationTests(unittest.TestCase):
                     patch.object(pipeline, 'run_time_in_bed_pipeline') as posture:
                 pipeline.main(bronze_root=root/'bronze', silver_root=root/'silver', redcap_csv=clinical,
                               visits=['T0'], min_size_bytes=0, save_omx_to_parquet=False)
-            self.assertTrue(gait.call_args.args[0].acc_x.gt(0).all())
+            self.assertTrue(gait.call_args.args[0].acc_x.lt(0).all())
             self.assertTrue(posture.call_args.args[0].acc_x.gt(0).all())
-            pd.testing.assert_frame_equal(gait.call_args.args[0], posture.call_args.args[0])
+            self.assertIsNone(gait.call_args.kwargs["process_gait_data_fn"])
+            self.assertEqual(gait.call_args.kwargs["gait_options"].engine, "mobgap_trust_gravity")
             self.assertTrue((root/'silver/0089/T0/McRoberts/orientation/inversion_summary.json').is_file())
             self.assertEqual(gait.call_args.kwargs['participant_height_m'], 1.6)
             self.assertTrue(frame.acc_x.lt(0).all())
