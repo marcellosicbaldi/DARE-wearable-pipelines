@@ -140,19 +140,6 @@ def _start_date_from_tracker(
     return start_date
 
 
-def _trim_to_tracker_window(
-    hr_df: pd.DataFrame,
-    *,
-    start_date: pd.Timestamp | None,
-    days: int = 7,
-) -> pd.DataFrame:
-    if start_date is None:
-        return hr_df
-    start_date = instant(start_date, naive_zone=LOCAL_ZONE, role="recruitment date")
-    end_date = start_date + pd.Timedelta(days=days)
-    return hr_df.loc[(hr_df.index >= pd.to_datetime(start_date)) & (hr_df.index < end_date)].copy()
-
-
 def _filter_extreme_hr_values(values: pd.Series) -> pd.Series:
     hr_values = pd.to_numeric(values, errors="coerce")
     hr_values = hr_values.where(np.isfinite(hr_values) & hr_values.gt(0))
@@ -291,7 +278,20 @@ def aggregate_participant_heart_rate(
         subject=subject,
         visit=visit,
     )
-    hr_df = _trim_to_tracker_window(hr_df, start_date=start_date)
+    bounds_path = hr_file.parent / "recording_window.json"
+    if bounds_path.is_file():
+        from dare_wearables.wrist.data_io.recording_window import WINDOW_POLICY, tracker_midnight
+        bounds = json.loads(bounds_path.read_text())
+        if bounds.get("policy") != WINDOW_POLICY:
+            raise ValueError("Unknown HR recording-window policy; regenerate this recording.")
+        if start_date is not None and pd.Timestamp(bounds["tracker_midnight"]) != tracker_midnight(recruitment_tracker, subject, visit):
+            raise ValueError("HR tracker date changed; regenerate this recording.")
+        left, right = pd.Timestamp(bounds["start"]), pd.Timestamp(bounds["end"])
+        if right-left != pd.Timedelta(hours=168):
+            raise ValueError("Invalid HR recording window.")
+        hr_df = hr_df.loc[(hr_df.index >= left) & (hr_df.index < right)].copy()
+    elif start_date is not None:
+        raise ValueError("Tracker-bounded HR requires the ACC-derived recording_window.json; regenerate HR first.")
     sleep_windows = _read_sleep_windows(sleep_windows_file)
 
     rows: list[dict[str, object]] = []

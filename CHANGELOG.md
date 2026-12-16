@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Apply one tracker-based Empatica analysis window to ACC, PPG and temperature
+  before calibration or signal processing: the first UTC acquisition sample
+  after Rome midnight on the recording date, followed by 168 elapsed hours.
+  Share bounds across sleep, circadian, HR, HRV and optional sleep models;
+  retain native gaps, audit bounds and invalidate incompatible cached results.
+
 - Route production gait through the pinned official MobGap pipeline with Ionescu
   detection and trust_gravity in a separate environment. Preserve calibrated
   sensor axes for gait and keep episode correction on the posture/TIB path.

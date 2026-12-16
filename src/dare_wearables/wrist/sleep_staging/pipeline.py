@@ -151,6 +151,9 @@ class RunResult:
         manifest = json.loads((self.run_dir / "manifest.json").read_text())
         if digest(manifest["config"]["diary_csv_path"]) != manifest["diary_sha256"]:
             raise ValueError("Diary changed since this run; use the matching source or a new run.")
+        if manifest.get("tracker_sha256") is not None:
+            if digest(manifest["config"]["recruitment_tracker_path"]) != manifest["tracker_sha256"]:
+                raise ValueError("Recruitment tracker changed since this run; use its matching source or a new run.")
         if any(not Path(path).is_file() or digest(path) != expected for path, expected in manifest["source_hashes"].items()):
             raise ValueError("Processing source changed since this run; use its matching source or a new run.")
         for row in selected.itertuples(index=False):
@@ -195,6 +198,7 @@ def run_batch(inventory, settings, *, run_dir=None, participants=None, source_fi
         identities = {p: dict(size=Path(p).stat().st_size, mtime_ns=Path(p).stat().st_mtime_ns) for p in input_paths}
         manifest = dict(schema_version=1, config=settings, source_hashes=code,
                         diary_sha256=digest(settings["diary_csv_path"]), ppg_identities=identities,
+                        tracker_sha256=digest(settings["recruitment_tracker_path"]) if settings.get("recruitment_tracker_path") else None,
                         notebook_environment=environment_report(), inference_environment=worker.report,
                         epoch_seconds=30, epoch_origin="exact diary_start on UTC elapsed timeline",
                         continuity="split nonfinite samples and off-cadence intervals; no gap imputation",
@@ -228,7 +232,16 @@ def run_batch(inventory, settings, *, run_dir=None, participants=None, source_fi
                 stat = Path(row.ppg_path).stat()
                 if identities[row.ppg_path] != dict(size=stat.st_size, mtime_ns=stat.st_mtime_ns):
                     raise ValueError("PPG input changed during this run.")
-                frame = load_ppg_window(row.ppg_path, row.diary_start, row.diary_end,
+                analysis_start = getattr(row, "analysis_start", row.diary_start)
+                analysis_end = getattr(row, "analysis_end", row.diary_end)
+                if settings.get("recruitment_tracker_path"):
+                    from dare_wearables.wrist.data_io.recording_window import recording_window
+                    acc_path = Path(row.ppg_path).with_name("acc.parquet")
+                    current = recording_window(acc_path, settings["recruitment_tracker_path"], subject=row.subject, visit=row.visit)
+                    if (json.dumps(current.to_dict(), sort_keys=True) != row.protocol_window
+                            or signature({}, [acc_path]) != row.protocol_acc_identity):
+                        raise ValueError("Protocol window source changed during this run.")
+                frame = load_ppg_window(row.ppg_path, analysis_start, analysis_end,
                                         timezone=settings["ppg_timezone"], column=settings["ppg_column"])
                 epochs, segments, qc = prepare_ppg(frame, row.diary_start, row.diary_end,
                                                   sampling_hz=settings["sampling_hz"],
@@ -248,6 +261,13 @@ def run_batch(inventory, settings, *, run_dir=None, participants=None, source_fi
                 for name in ("subject", "visit", "night_id", "diary_start", "diary_end"):
                     value = getattr(row, name)
                     epochs[name] = pd.Timestamp(value).tz_convert("UTC") if name.startswith("diary_") else value
+                if settings.get("recruitment_tracker_path"):
+                    epochs = epochs.loc[(epochs.epoch_end > analysis_start) & (epochs.epoch_start < analysis_end)].copy()
+                    epochs["epoch_start"] = epochs.epoch_start.clip(lower=analysis_start)
+                    epochs["epoch_end"] = epochs.epoch_end.clip(upper=analysis_end)
+                    epochs["epoch_seconds"] = (epochs.epoch_end-epochs.epoch_start).dt.total_seconds()
+                    epochs.loc[epochs.epoch_seconds < 30, "status"] = "partial_protocol_epoch"
+                    qc["recording_window"] = json.loads(row.protocol_window)
                 n_predicted = int(epochs.status.eq("predicted").sum())
                 qc.update(status="completed" if n_predicted else "no_usable_ppg", n_epochs=len(epochs),
                           predicted_epochs=n_predicted, predicted_minutes=n_predicted / 2,

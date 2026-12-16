@@ -1,6 +1,8 @@
 # Copy to wav2sleep.local.toml and set private absolute paths.
 # Keep model source/checkpoint matching the pins documented in docs/wav2sleep.md.
 [wav2sleep]
+# Set the same tracker for all wrist stages to enable the shared 168-hour window.
+# recruitment_tracker_path = "~/dare-data/recruitment_tracker/recruitment_tracker.xlsx"
 input_root = "~/dare-data/silver"
 diary_csv_path = "~/dare-data/gold/sleep/diary_t0.csv"
 output_root = "~/dare-data/wav2sleep_diary_runs"

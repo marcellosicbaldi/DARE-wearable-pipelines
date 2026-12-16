@@ -40,10 +40,13 @@ class Wav2SleepConfig:
     device: str = "cpu"
     threads: int = 4
     seed: int = 20261130
+    recruitment_tracker_path: Path | None = None
 
     def __post_init__(self):
         for name in ("input_root", "diary_csv_path", "output_root", "inference_python", "model_dir"):
             object.__setattr__(self, name, absolute_path(getattr(self, name)))
+        if self.recruitment_tracker_path is not None:
+            object.__setattr__(self, "recruitment_tracker_path", absolute_path(self.recruitment_tracker_path))
         object.__setattr__(self, "visits", tuple(self.visits))
         object.__setattr__(self, "participant_ids", tuple(str(p) for p in self.participant_ids))
         for token in (*self.visits, self.sensor):

@@ -39,12 +39,13 @@ def _split_recording_portions(
     return [a for a, _ in portions], [p for _, p in portions]
 
 
-@clear_outputs_on_failure({"output_subdir": ["hr_belief.csv", "hr_completion.json"]})
+@clear_outputs_on_failure({"output_subdir": ["hr_belief.csv", "hr_completion.json", "recording_window.json"]})
 def run_heart_rate_pipeline(
     *,
     input_root: str | Path,
     output_root: str | Path,
     participant: str,
+    recruitment_tracker_path: str | Path | None = None,
     visit: str = "T0",
     sensor: str = "Empatica",
     output_subdir: str = "beliefppg",
@@ -77,7 +78,12 @@ def run_heart_rate_pipeline(
         sensor=sensor,
     )
     run = OutputRun(output_dir / "hr_completion.json", [output_path])
-    key = signature(parameters, [files["ppg"], files["acc"]])
+    from dare_wearables.wrist.data_io.recording_window import recording_window, clip_signal, save_window
+    window = recording_window(files["acc"], recruitment_tracker_path, subject=participant, visit=visit) if files["acc"] else None
+    parameters["recording_window"] = window.to_dict() if window else None
+    if window:
+        run.outputs.append(output_dir / "recording_window.json")
+    key = signature(parameters, [files["ppg"], files["acc"], recruitment_tracker_path])
     if skip_existing and run.reusable(key):
         return {
             "participant": participant,
@@ -111,7 +117,9 @@ def run_heart_rate_pipeline(
         raise
 
     ppg_df = load_ppg(files["ppg"])
-    acc_df = load_acc(files["acc"])
+    acc_df = clip_signal(load_acc(files["acc"]), window)
+    ppg_df = clip_signal(ppg_df, window)
+    save_window(output_dir, window)
     if ppg_df.shape[1] != 1 or acc_df.shape[1] != 3:
         raise ValueError("Heart-rate inference requires one PPG column and three accelerometer axes.")
 
@@ -221,6 +229,7 @@ def run_heart_rate_from_config(
         min_good_portion_minutes=config.min_good_portion_minutes,
         min_inference_minutes=config.min_inference_minutes,
         skip_existing=config.skip_existing,
+        recruitment_tracker_path=config.recruitment_tracker_path,
     )
 
 
@@ -253,6 +262,7 @@ def run_heart_rate_batch_from_config(
                     min_good_portion_minutes=config.min_good_portion_minutes,
                     min_inference_minutes=config.min_inference_minutes,
                     skip_existing=config.skip_existing,
+        recruitment_tracker_path=config.recruitment_tracker_path,
                 )
             )
     return results

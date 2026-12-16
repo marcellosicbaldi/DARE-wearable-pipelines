@@ -571,6 +571,17 @@ def run_sleep_pipeline_gp_from_preprocessed(calibrated_df: pl.DataFrame,
         allow_missing_file=True,
     )
 
+    bounds = info.get("recording_window")
+    if bounds and save_folder is not None:
+        import json
+        (Path(save_folder) / "recording_window.json").write_text(json.dumps(bounds, indent=2)+"\n")
+    if bounds:
+        from types import SimpleNamespace
+        from dare_wearables.wrist.data_io.recording_window import clip_intervals
+        window = SimpleNamespace(start=pd.Timestamp(bounds["start"]), end=pd.Timestamp(bounds["end"]))
+        diary_guider_df = clip_intervals(diary_guider_df, window, "guider_start", "guider_end")
+        lb_guider_df = clip_intervals(lb_guider_df, window, "guider_start", "guider_end")
+        spt_windows_df = clip_intervals(spt_windows_df, window)
     hdcza_guider_df = spt_windows_df
     if guider_policy == "diary_then_hdcza":
         hdcza_guider_df = select_hdcza_fallback(diary_guider_df, spt_windows_df)

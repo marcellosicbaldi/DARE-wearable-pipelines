@@ -653,3 +653,9 @@ to reviewed code, prose and synthetic examples.
 This project is licensed under the [MIT License](LICENSE).
 Third-party code retains its original notices; see
 [third-party notices and provenance](THIRD_PARTY_NOTICES.md) and `licenses/`.
+
+## Empatica protocol window
+
+The shared [tracker-based recording window](docs/empatica_recording_window.md)
+keeps 168 elapsed hours from the first acquisition sample after the tracker
+recording-day cutoff, consistently across wrist analysis streams.

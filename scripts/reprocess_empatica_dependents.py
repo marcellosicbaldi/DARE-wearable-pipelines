@@ -88,6 +88,11 @@ def plan(config_path):
         if settings.get("visit", visit) != visit or (stage == "heart_rate" and settings.get("visits", [visit]) != [visit]):
             raise ValueError("Stage configurations must match the selected visit and its diary.")
         configurations[stage] = str(path)
+    tracker = _read(configurations["sleep"])["empatica_sleep"].get("recruitment_tracker_path")
+    if tracker:
+        for stage, section in (("heart_rate", "heart_rate"), ("hrv", "heart_rate_variability")):
+            if _read(configurations[stage])[section].get("recruitment_tracker_path") != tracker:
+                raise ValueError("Sleep, HR and HRV must use the same recruitment tracker.")
     rows, identities = [], []
     for participant in participants:
         folder = source / participant / visit / "Empatica"
@@ -107,7 +112,10 @@ def plan(config_path):
             identities.append((str(path), stat.st_size, stat.st_mtime_ns))
             samples[name] = parquet.metadata.num_rows
         identities.append((str(report_path), _digest(report_path)))
-        rows.append(dict(participant=participant, visit=visit, **samples))
+        from dare_wearables.wrist.data_io.recording_window import recording_window
+        window = recording_window(folder / "acc.parquet", tracker, subject=participant, visit=visit)
+        rows.append(dict(participant=participant, visit=visit, **samples,
+                         recording_window=window.to_dict() if window else None))
     files = [Path(config_path).resolve(), *map(Path, configurations.values())]
     for key in ("sleepnet_config", "wav2sleep_config"):
         if options.get(key):
@@ -124,7 +132,8 @@ def plan(config_path):
         "configuration": [(str(p), _digest(p)) for p in files],
         "code": [(str(p.relative_to(PROJECT_ROOT)), _digest(p)) for p in code],
     }).encode()).hexdigest()
-    return dict(time_policy=TIME_POLICY, signature=signature, input_root=str(source),
+    return dict(time_policy=TIME_POLICY, recording_window_policy="empatica-tracker-first-acc-168h-v1" if tracker else None,
+                signature=signature, input_root=str(source),
                 output_root=str(output), configurations=configurations, recordings=rows,
                 wrist_output_root=str(wrist_output), hrv_output_root=str(hrv_output),
                 pilot_participant_ids=pilots,
@@ -242,6 +251,9 @@ def _optional(stage, description):
     if _path(values[source_key]) != Path(description["input_root"]) or root not in _path(values["output_root"]).parents:
         raise ValueError("Optional models must use corrected inputs and a destination inside this new analysis run.")
     selected = {r["participant"] for r in description["recordings"]}
+    tracker = _read(description["configurations"]["sleep"])["empatica_sleep"].get("recruitment_tracker_path")
+    if tracker and values.get("recruitment_tracker_path") != tracker:
+        raise ValueError("Optional sleep models must use the same recruitment tracker.")
     if set(values.get("participant_ids", [])) != selected:
         raise ValueError("Optional model participant selection must match the explicit rerun selection.")
     if stage == "sleepnet":
