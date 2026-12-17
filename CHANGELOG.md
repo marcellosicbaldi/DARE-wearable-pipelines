@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Split BeliefPPG input at native ACC/PPG re-anchors instead of rejecting an
+  otherwise valid recording. Match spectral feature counts by trimming only
+  unmatched tails, preserve UTC prediction instants, and record portion support
+  and trimming in verified timing audits. Invalidate previous HR caches.
+
 - Apply one tracker-based Empatica analysis window to ACC, PPG and temperature
   before calibration or signal processing: the first UTC acquisition sample
   after Rome midnight on the recording date, followed by 168 elapsed hours.

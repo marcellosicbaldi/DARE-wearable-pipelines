@@ -46,3 +46,27 @@ not start a second seven-day cap at tracker midnight or at the first HR estimate
 Tracker/window changes invalidate core HR/HRV caches, staged migration plans
 and sleep-model run identities. Use a new analysis root when migrating an
 existing unbounded run; keep old outputs for comparison.
+
+## Native segments in heart-rate inference
+
+HR policy `native-segments-beliefppg-v2` splits at gaps and short off-cadence
+joins in either ACC or PPG before finding their common recording support.
+Configured nominal frequencies must still match each stream's median cadence;
+duplicate/backward timestamps and a genuinely wrong configured rate remain
+errors. The existing cadence tolerance is unchanged (2%, plus 1 microsecond).
+
+Independent acquisition grids can contain different sample counts over the same
+interval. Pinned BeliefPPG 0.3.1 stacks ACC and PPG spectral features from
+8-second windows stepped by 2 seconds. If their feature counts differ, HR trims
+only the longer stream's unmatched trailing support to equalize those counts.
+Inputs with equal counts are unchanged. Samples and timestamps are never
+shifted, averaged, padded or interpolated. The configured minimum inference
+length is checked after trimming; excluded support remains unpredicted.
+
+Predictions retain their native PPG midpoint acquisition instants. Saved
+`hr_portions.csv` records native/input bounds and counts, tail trimming and
+prediction status. `hr_timing.json` records policy, window parameters and input
+support. Both audits are verified by the HR completion marker, and changing the
+HR time policy invalidates its cache. This policy does not alter sleep, HRV,
+lower-back processing or full UTC acquisition Parquets. A staged migration
+requires a new versioned analysis root when its frozen HR code changes.
