@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Exclude internal unknown recording intervals from sleep wear coverage, union
+  them with nonwear without double-counting, and require saved unknown-time
+  evidence for aware recordings. Preserve the 85% wear threshold and bounded
+  sleep missing-time policy. Find Empatica sleep/activity exports through their
+  sensor directory, hash aggregate outputs, and provide a verified summary-only
+  refresh into a new directory without repeating signal processing or inference.
+
 - Retain sleep gap-sensitive metrics when unknown time is at most 60 seconds
   and 0.5% of the elapsed SPT, with configurable study limits. Exclude unknown
   seconds from sleep/wake durations, union overlapping missing intervals, audit

@@ -41,6 +41,32 @@ def fixture(root, *, naive=False):
     return path, source, output
 
 
+def saved_core_stage(stage, row, description):
+    """Saved UTC outputs with three covered nights and one internal-gap night."""
+    if stage != "sleep":
+        return {"status": "skipped", "reason": "Synthetic recording has no cardiac predictions"}
+    folder = Path(description["wrist_output_root"]) / row["participant"] / "T0/Empatica/sleep_circadian"
+    folder.mkdir(parents=True)
+    nights = []
+    for day in range(1, 5):
+        start = pd.Timestamp(f"2025-01-{day:02} 22:00Z")
+        end = start + pd.Timedelta(hours=8)
+        nights.append({"night_id": day, "guider_source": "sleep_diary", "spt_found": True,
+                       "guider_start": start, "guider_end": end, "spt_start": start, "spt_end": end,
+                       "TST": "0 days 06:00:00", "WASO": "0 days 02:00:00"})
+    pd.DataFrame(nights).to_csv(folder / "sleep_output_all_guiders.csv", index=False)
+    pd.DataFrame(columns=["start", "end"]).to_csv(folder / "sleep_nonwear_windows.csv", index=False)
+    pd.DataFrame({"start": ["2025-01-04 23:00Z"], "end": ["2025-01-05 00:20Z"]}).to_csv(
+        folder / "sleep_unknown_time.csv", index=False)
+    pd.DataFrame({"start_time": ["2025-01-01 00:00Z"], "end_time": ["2025-01-06 00:00Z"],
+                  "accel_freq_hz": [64.], "time_policy": [runner.TIME_POLICY]}).to_csv(
+        folder / "recording_info.csv", index=False)
+    pd.DataFrame({"IS": [.5]}).to_csv(folder / "circadian_metrics.csv", index=False)
+    pd.DataFrame({"n_days": [3], "dur_day_window_min_mean": [900.]}).to_csv(
+        folder / "activity_intensity_summary.csv", index=False)
+    return {"status": "completed"}
+
+
 class DependentsTests(unittest.TestCase):
     def test_plan_is_read_only_and_does_not_expand_to_other_subjects(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -109,6 +135,82 @@ class DependentsTests(unittest.TestCase):
             report.write_text(json.dumps(value))
             with self.assertRaisesRegex(ValueError,"changed"):
                 runner._prepare(runner.plan(config))
+
+    def completed_fixture(self, root):
+        config, source, output = fixture(root)
+        with patch.object(runner, "_record_stage", side_effect=saved_core_stage):
+            result = runner.run(config)
+        self.assertFalse(result.status.eq("failed").any(), result.to_string())
+        return config, source, output
+
+    def test_domain_exports_find_sensor_folder_and_hash_completed_exports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config, _, output = self.completed_fixture(Path(tmp))
+            export = output / "aggregation/T0"
+            sleep = pd.read_csv(export / "sleep_T0_median.csv", dtype={"subject": str})
+            activity = pd.read_csv(export / "activity_intensity_T0.csv", dtype={"subject": str})
+            self.assertEqual(sleep.subject.tolist(), ["900001", "900002"])
+            self.assertEqual(activity.subject.tolist(), ["900001", "900002"])
+            self.assertEqual(sleep.sleep_diary_n_valid_nights.tolist(), [3, 3])
+            self.assertEqual(sleep.sleep_diary_tst_min.tolist(), [360., 360.])
+            qc = pd.read_csv(export / "sleep_T0_wear_qc.csv")
+            self.assertEqual(int((~qc.sleep_wear_valid).sum()), 2)
+            self.assertEqual(qc.loc[~qc.sleep_wear_valid, "guider_internal_unknown_minutes"].tolist(), [80., 80.])
+            scope = json.loads((export / "selection_scope.json").read_text())
+            self.assertEqual(scope["aggregation_policy"], runner.AGGREGATION_POLICY)
+            description = runner.plan(config)
+            marker = runner._marker(output, {"participant": "selection", "visit": "T0"}, "aggregate")
+            self.assertTrue(runner._valid_completion(marker, description["signature"]))
+            self.assertIn(str((export / "sleep_T0_median.csv").resolve()), json.loads(marker.read_text())["outputs"])
+            (export / "sleep_T0_median.csv").write_text("corrupted export")
+            self.assertFalse(runner._valid_completion(marker, description["signature"]))
+
+    def test_refresh_is_read_only_until_requested_and_preserves_source_signatures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, _, source = self.completed_fixture(root)
+            destination = root / "refreshed"
+            hashes = {str(p): runner._digest(p) for p in source.rglob("*") if p.is_file()}
+            planned = runner.refresh_aggregation(source, destination)
+            self.assertEqual(planned["status"], "planned")
+            self.assertFalse(destination.exists())
+            self.assertEqual(planned["verified_recording_stages"], 6)
+            with patch.object(runner, "_record_stage", side_effect=AssertionError("No processing allowed")):
+                result = runner.refresh_aggregation(source, destination, write=True)
+            self.assertEqual(result["status"], "completed")
+            self.assertEqual({name: runner._digest(name) for name in hashes}, hashes)
+            provenance = json.loads((destination / "empatica_aggregation_refresh.json").read_text())
+            self.assertEqual(provenance["source_signature"], planned["source_signature"])
+            self.assertTrue(provenance["source_stage_signatures_retained"])
+            self.assertFalse(provenance["inference_executed"])
+            self.assertEqual(len(pd.read_csv(destination / "aggregation/T0/sleep_T0_median.csv")), 2)
+            for name, digest in provenance["outputs"].items():
+                self.assertEqual(runner._digest(destination / name), digest)
+            with self.assertRaises(FileExistsError):
+                runner.refresh_aggregation(source, destination, write=True)
+            with self.assertRaisesRegex(ValueError, "overlap"):
+                runner.refresh_aggregation(source, source / "nested", write=True)
+
+    def test_refresh_rejects_modified_source_and_aborts_atomic_publication(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, _, source = self.completed_fixture(root)
+            destination = root / "refreshed"
+            file = source / "wrist/900001/T0/Empatica/sleep_circadian/sleep_unknown_time.csv"
+            original_aggregate = runner._aggregate
+
+            def change_source(description):
+                result = original_aggregate(description)
+                file.write_text(file.read_text() + "\n")
+                return result
+
+            with patch.object(runner, "_aggregate", side_effect=change_source):
+                with self.assertRaisesRegex(ValueError, "Source evidence changed"):
+                    runner.refresh_aggregation(source, destination, write=True)
+            self.assertFalse(destination.exists())
+            self.assertFalse(list(root.glob(".refreshed.staging-*")))
+            with self.assertRaisesRegex(ValueError, "unverified sleep"):
+                runner.refresh_aggregation(source, destination, write=True)
 
 
 if __name__ == "__main__":

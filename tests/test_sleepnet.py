@@ -274,7 +274,7 @@ class IntegrationTests(unittest.TestCase):
         out, _, _ = compute_sleepnet_from_guider(guider, sleep_bouts(data), data, EMPTY_NW)
         out['guider_source'] = 'HDCZA'
         config = comparison.ComparisonConfig(Path('/synthetic'), Path('/synthetic'))
-        result = dict(sleep_output_all_df=out, nonwear_df=EMPTY_NW,
+        result = dict(sleep_output_all_df=out, nonwear_df=EMPTY_NW, unknown_support_df=EMPTY_NW,
                       info=dict(start_time=data.start.min(), end_time=data.end.max(), accel_freq_hz=32.))
         table = comparison._nightly(result, config, '900001')
         self.assertFalse(table.eligible.iloc[0])
@@ -357,12 +357,30 @@ class IntegrationTests(unittest.TestCase):
         result, _, _ = compute_sleepnet_from_guider(guider, bouts, data, EMPTY_NW)
         result['guider_source'] = 'sleep_diary'
         config = comparison.ComparisonConfig(Path('/synthetic'), Path('/synthetic'))
-        table = comparison._nightly(dict(sleep_output_all_df=result, nonwear_df=EMPTY_NW,
+        table = comparison._nightly(dict(sleep_output_all_df=result, nonwear_df=EMPTY_NW, unknown_support_df=EMPTY_NW,
             info=dict(start_time=data.start.min(), end_time=data.end.max(), accel_freq_hz=32.)), config, '900001')
         self.assertTrue(table.eligible.iloc[0])
         self.assertFalse(table.sleep_metrics_complete.iloc[0])
         self.assertEqual(table.tst_min.iloc[0], 10)
         self.assertEqual(table.waso_min.iloc[0], 0)
+
+    def test_comparison_wear_uses_shared_raw_unknown_support_outside_spt(self):
+        from dare_wearables.wrist.sleep import comparison
+        start = pd.Timestamp("2025-01-01 22:00Z")
+        end = start + pd.Timedelta(hours=8)
+        short_end = end - pd.Timedelta(hours=2)
+        table = pd.DataFrame({"guider_source": ["sleep_diary"], "night_id": [1],
+            "guider_start": [start], "guider_end": [end], "spt_start": [start],
+            "spt_end": [short_end], "spt_found": [True], "TST": [pd.Timedelta(hours=6)],
+            "WASO": [pd.Timedelta(0)], "spt_dur": [pd.Timedelta(hours=6)]})
+        result = {"sleep_output_all_df": table, "nonwear_df": EMPTY_NW,
+                  "unknown_support_df": pd.DataFrame({"start": [short_end], "end": [end]}),
+                  "info": {"start_time": start, "end_time": end, "accel_freq_hz": 32.}}
+        config = comparison.ComparisonConfig(Path('/synthetic'), Path('/synthetic'))
+        assessed = comparison._nightly(result, config, '900001').iloc[0]
+        self.assertEqual(assessed.spt_wear_fraction, 1)
+        self.assertEqual(assessed.guider_wear_fraction, .75)
+        self.assertFalse(assessed.eligible)
 
     def test_shared_pipeline_sleepnet_uses_raw_labels_and_same_guider_rules(self):
         from dare_wearables.wrist.sleep import pipeline

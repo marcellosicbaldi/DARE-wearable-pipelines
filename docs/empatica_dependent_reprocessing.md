@@ -77,3 +77,39 @@ export. Preserve explicit missing values rather than filling them from obsolete
 estimates. Cohort and cross-device joins need a separate versioned rebuild after
 all required domains and clock evidence are ready. Clinical/raw McRoberts inputs
 do not need reprocessing merely because Empatica ingestion changed.
+
+## Refresh completed summaries without model inference
+
+For a completed UTC run, use the reviewed source containing the aggregation
+fixes to rebuild exports from its saved participant results. The default command
+verifies all core-stage completion records and output hashes and prints a
+read-only plan:
+
+```bash
+python scripts/reprocess_empatica_dependents.py \
+  --refresh-aggregation-from /absolute/path/to/completed_run \
+  --refresh-output-root /absolute/path/to/new_summary_refresh
+```
+
+Add `--run` to publish the refresh. The destination must be new and must not
+overlap the source run or reconstructed inputs. A failure or changing source
+prevents publication; export files are prepared in a staging directory first.
+All selected source stages must have verified completions, including legitimate
+no-data skips. The recruitment tracker must match the saved recording windows.
+
+This operation uses the correct `<subject>/<visit>/Empatica/sleep_circadian`
+discovery path and subtracts internal unknown intervals from sleep wear coverage.
+It also rebuilds circadian/activity, HR and HRV domain exports using their saved
+results. It does not execute calibration, nonwear, sleep detectors or model
+inference, change source files, or re-sign the historical stage completions.
+The new directory contains exports only, under `aggregation/<visit>`, and an
+`empatica_aggregation_refresh.json` provenance record with parent signatures,
+source/output hashes and aggregation policy/code identities. Keep that parent
+run available: participant predictions remain there.
+
+New processing runs fingerprint `empatica-observed-domain-exports-v2` and
+`sleep-wear-observed-support-v2`, and aggregate completion records include their
+output hashes. Earlier run roots cannot be resumed with a different code/policy;
+use the refresh command for completed runs or a new configured root for future
+signal processing. A refresh updates domain tables, not combined gait/clinical
+cohort exports. The final cohort's three-night sleep minimum remains in force.
