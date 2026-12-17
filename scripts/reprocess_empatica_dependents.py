@@ -7,8 +7,11 @@ from datetime import datetime, timezone
 import gc
 import hashlib
 import json
+import os
 from pathlib import Path
+import shutil
 import sys
+import tempfile
 import tomllib
 import traceback
 import uuid
@@ -17,9 +20,11 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 from dare_wearables.common.time import TIME_POLICY
 from dare_wearables.common.output_state import _digest
+from dare_wearables.aggregation.sleep import SLEEP_WEAR_POLICY
 
 CORE_STAGES = ("sleep", "heart-rate", "hrv", "aggregate")
 STAGES = (*CORE_STAGES, "sleepnet", "wav2sleep")
+AGGREGATION_POLICY = "empatica-observed-domain-exports-v2"
 
 
 def _read(path):
@@ -88,6 +93,11 @@ def plan(config_path):
         if settings.get("visit", visit) != visit or (stage == "heart_rate" and settings.get("visits", [visit]) != [visit]):
             raise ValueError("Stage configurations must match the selected visit and its diary.")
         configurations[stage] = str(path)
+    tracker = _read(configurations["sleep"])["empatica_sleep"].get("recruitment_tracker_path")
+    if tracker:
+        for stage, section in (("heart_rate", "heart_rate"), ("hrv", "heart_rate_variability")):
+            if _read(configurations[stage])[section].get("recruitment_tracker_path") != tracker:
+                raise ValueError("Sleep, HR and HRV must use the same recruitment tracker.")
     rows, identities = [], []
     for participant in participants:
         folder = source / participant / visit / "Empatica"
@@ -107,7 +117,10 @@ def plan(config_path):
             identities.append((str(path), stat.st_size, stat.st_mtime_ns))
             samples[name] = parquet.metadata.num_rows
         identities.append((str(report_path), _digest(report_path)))
-        rows.append(dict(participant=participant, visit=visit, **samples))
+        from dare_wearables.wrist.data_io.recording_window import recording_window
+        window = recording_window(folder / "acc.parquet", tracker, subject=participant, visit=visit)
+        rows.append(dict(participant=participant, visit=visit, **samples,
+                         recording_window=window.to_dict() if window else None))
     files = [Path(config_path).resolve(), *map(Path, configurations.values())]
     for key in ("sleepnet_config", "wav2sleep_config"):
         if options.get(key):
@@ -121,10 +134,13 @@ def plan(config_path):
     code = [Path(__file__), *sorted((PROJECT_ROOT / "src").rglob("*.py"))]
     signature = hashlib.sha256(_json({
         "policy": TIME_POLICY, "inputs": identities,
+        "aggregation_policy": AGGREGATION_POLICY, "sleep_wear_policy": SLEEP_WEAR_POLICY,
         "configuration": [(str(p), _digest(p)) for p in files],
         "code": [(str(p.relative_to(PROJECT_ROOT)), _digest(p)) for p in code],
     }).encode()).hexdigest()
-    return dict(time_policy=TIME_POLICY, signature=signature, input_root=str(source),
+    return dict(time_policy=TIME_POLICY, recording_window_policy="empatica-tracker-first-acc-168h-v1" if tracker else None,
+                signature=signature, input_root=str(source),
+                aggregation_policy=AGGREGATION_POLICY, sleep_wear_policy=SLEEP_WEAR_POLICY,
                 output_root=str(output), configurations=configurations, recordings=rows,
                 wrist_output_root=str(wrist_output), hrv_output_root=str(hrv_output),
                 pilot_participant_ids=pilots,
@@ -170,6 +186,9 @@ def _finished(root, row, stage, signature):
 
 
 def _output_hashes(root, row, stage, description):
+    if stage == "aggregate":
+        folder = root / "aggregation" / row["visit"]
+        return {str(p): _digest(p) for p in folder.rglob("*") if p.is_file()}
     if stage not in CORE_STAGES[:3]:
         return {}
     stage_root = description["hrv_output_root"] if stage == "hrv" else description["wrist_output_root"]
@@ -221,14 +240,126 @@ def _aggregate(description):
         raise ValueError("Analysis root contains participants outside this explicit selection.")
     visit = description["recordings"][0]["visit"]
     destination = root / "aggregation" / visit
-    write_sleep_exports(wrist, visit=visit, output_dir=destination, sleep_subdir="sleep_circadian", min_wear_fraction=.85)
-    write_activity_intensity_exports(wrist, visit=visit, output_dir=destination, activity_subdir="sleep_circadian")
+    sleep_subdir = Path("Empatica") / "sleep_circadian"
+    missing = [subject for subject in sorted(selected)
+               if not (wrist / subject / visit / sleep_subdir / "sleep_output_all_guiders.csv").is_file()]
+    if missing:
+        raise FileNotFoundError(f"Missing selected participant sleep outputs: {missing}")
+    _, _, _, sleep = write_sleep_exports(
+        wrist, visit=visit, output_dir=destination, sleep_subdir=sleep_subdir, min_wear_fraction=.85)
+    if set(sleep.subject.astype(str)) != selected:
+        raise ValueError("Sleep export discovery did not match the explicit participant selection.")
+    write_activity_intensity_exports(wrist, visit=visit, output_dir=destination, activity_subdir=sleep_subdir)
     write_hrv_exports(hrv, visit=visit, output_dir=destination)
     tracker = _read(description["configurations"]["sleep"])["empatica_sleep"].get("recruitment_tracker_path")
     write_heart_rate_exports(wrist, sleep_windows_root=hrv, visit=visit, output_dir=destination, recruitment_tracker_path=tracker)
-    _write(destination / "selection_scope.json", {"time_policy": TIME_POLICY, "recordings": description["recordings"],
+    _write(destination / "selection_scope.json", {"time_policy": TIME_POLICY,
+            "aggregation_policy": AGGREGATION_POLICY, "sleep_wear_policy": SLEEP_WEAR_POLICY,
+            "recordings": description["recordings"],
             "scope": "Subset replacement candidates; do not replace the complete cohort with these tables."})
     return {"status": "completed", "output_dir": str(destination)}
+
+
+def refresh_aggregation(source_root, output_root, *, write=False):
+    """Verify a completed run and rebuild domain exports in a new directory.
+
+    Source stage signatures remain historical. Only aggregation uses the current
+    policy; prediction files, calibration and sleep boundaries are never changed
+    or re-signed. The new directory is an exports-only derivative of its parent.
+    """
+    source, destination = _path(source_root), _path(output_root)
+    if source == destination or source in destination.parents or destination in source.parents:
+        raise ValueError("Refresh source and output directories must not overlap.")
+    if destination.exists():
+        raise FileExistsError("Choose a new refresh output directory; existing results are immutable.")
+    manifest_path = source / "empatica_dependents_manifest.json"
+    manifest_blob = manifest_path.read_bytes()
+    parent = json.loads(manifest_blob)
+    signature = parent["signature"]
+    recordings = parent["recordings"]
+    keys = [(row["participant"], row["visit"]) for row in recordings]
+    if not keys or len(set(keys)) != len(keys) or len({visit for _, visit in keys}) != 1:
+        raise ValueError("Refresh requires a nonempty unique selection with one visit.")
+    if parent.get("time_policy") != TIME_POLICY or Path(parent["output_root"]).resolve() != source:
+        raise ValueError("Refresh requires an owned UTC dependent-analysis run.")
+    for key, subdir in (("wrist_output_root", "wrist"), ("hrv_output_root", "hrv")):
+        if Path(parent[key]).resolve() != source / subdir:
+            raise ValueError("Refresh stage roots must belong to the completed source run.")
+    input_root = Path(parent["input_root"]).resolve()
+    if input_root == destination or input_root in destination.parents or destination in input_root.parents:
+        raise ValueError("Refresh outputs must not overlap reconstructed inputs.")
+
+    evidence = {str(manifest_path)}
+    expected_hashes = {str(manifest_path): hashlib.sha256(manifest_blob).hexdigest()}
+    for row in recordings:
+        for stage in CORE_STAGES[:3]:
+            marker = _marker(source, row, stage)
+            try:
+                marker_blob = marker.read_bytes()
+            except FileNotFoundError as error:
+                raise ValueError(f"{row['participant']}/{row['visit']}: unverified {stage} completion.") from error
+            if not _valid_completion(marker, signature):
+                raise ValueError(f"{row['participant']}/{row['visit']}: unverified {stage} completion.")
+            record = json.loads(marker_blob)
+            if record.get("status") not in {"completed", "skipped"}:
+                raise ValueError(f"Unexpected source stage status: {record.get('status')}")
+            paths = [str(marker), *record["outputs"], *record["dependencies"]]
+            if any(not Path(p).resolve().is_relative_to(source) for p in paths):
+                raise ValueError("Completion evidence must stay inside the source run.")
+            evidence.update(paths)
+            recorded_hashes = {str(marker): hashlib.sha256(marker_blob).hexdigest(),
+                               **record["outputs"], **record["dependencies"]}
+            for name, digest in recorded_hashes.items():
+                if name in expected_hashes and expected_hashes[name] != digest:
+                    raise ValueError("Inconsistent source completion hashes.")
+                expected_hashes[name] = digest
+    for value in parent["configurations"].values():
+        evidence.add(str(_path(value)))
+    sleep_settings = _read(parent["configurations"]["sleep"])["empatica_sleep"]
+    tracker = sleep_settings.get("recruitment_tracker_path")
+    if tracker:
+        tracker = _path(tracker)
+        tracker_digest = _digest(tracker)
+        if any((row.get("recording_window") or {}).get("tracker_sha256") != tracker_digest
+               for row in recordings):
+            raise ValueError("Recruitment tracker changed since the saved recording windows.")
+        evidence.add(str(tracker))
+    snapshot = {name: _digest(name) for name in sorted(evidence)}
+    if any(snapshot[name] != digest for name, digest in expected_hashes.items()):
+        raise ValueError("Source evidence no longer matches the verified completion records.")
+    reviewed = dict(parent, output_root=str(destination))
+    summary = {"status": "planned", "source_root": str(source), "source_signature": signature,
+               "output_root": str(destination), "participants": [p for p, _ in keys],
+               "visit": keys[0][1], "verified_recording_stages": len(keys) * 3,
+               "aggregation_policy": AGGREGATION_POLICY, "sleep_wear_policy": SLEEP_WEAR_POLICY,
+               "inference_executed": False}
+    if not write:
+        return summary
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=f".{destination.name}.staging-", dir=destination.parent))
+    try:
+        _aggregate(dict(reviewed, output_root=str(staging)))
+        if any(_digest(name) != digest for name, digest in snapshot.items()):
+            raise ValueError("Source evidence changed during aggregation; nothing was published.")
+        outputs = {str(p.relative_to(staging)): _digest(p)
+                   for p in staging.rglob("*") if p.is_file()}
+        code = [Path(__file__), *sorted((PROJECT_ROOT / "src").rglob("*.py"))]
+        _write(staging / "empatica_aggregation_refresh.json", {
+            **summary, "status": "completed", "created_at_utc": datetime.now(timezone.utc).isoformat(),
+            "source_sha256": snapshot, "outputs": outputs,
+            "aggregation_code_sha256": {str(p.relative_to(PROJECT_ROOT)): _digest(p) for p in code},
+            "scope": "Exports-only derivative; participant processing outputs stay in the source run.",
+            "source_stage_signatures_retained": True,
+        })
+        # Refuse concurrent publication or an existing directory, even if empty.
+        if destination.exists():
+            raise FileExistsError("Refresh output was created concurrently.")
+        os.rename(staging, destination)
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging)
+    return {**summary, "status": "completed", "output_dir": str(destination / "aggregation" / keys[0][1])}
 
 
 def _optional(stage, description):
@@ -242,6 +373,9 @@ def _optional(stage, description):
     if _path(values[source_key]) != Path(description["input_root"]) or root not in _path(values["output_root"]).parents:
         raise ValueError("Optional models must use corrected inputs and a destination inside this new analysis run.")
     selected = {r["participant"] for r in description["recordings"]}
+    tracker = _read(description["configurations"]["sleep"])["empatica_sleep"].get("recruitment_tracker_path")
+    if tracker and values.get("recruitment_tracker_path") != tracker:
+        raise ValueError("Optional sleep models must use the same recruitment tracker.")
     if set(values.get("participant_ids", [])) != selected:
         raise ValueError("Optional model participant selection must match the explicit rerun selection.")
     if stage == "sleepnet":
@@ -330,7 +464,15 @@ def main():
     parser.add_argument("--stages", nargs="+", choices=STAGES, default=list(CORE_STAGES))
     parser.add_argument("--run", action="store_true", help="Execute selected stages; otherwise print a read-only plan.")
     parser.add_argument("--participant", action="append", dest="participants", help="Pilot subset within the configured selection; per-recording stages only.")
+    parser.add_argument("--refresh-aggregation-from", help="Verify saved core stages and refresh summaries only; default is a read-only plan.")
+    parser.add_argument("--refresh-output-root", help="Fresh, separate exports-only destination for an aggregation refresh.")
     args = parser.parse_args()
+    if args.refresh_aggregation_from or args.refresh_output_root:
+        if (not args.refresh_aggregation_from or not args.refresh_output_root
+                or args.participants or args.stages != list(CORE_STAGES)):
+            parser.error("Refresh needs both source/output roots and cannot select stages or participants.")
+        print(_json(refresh_aggregation(args.refresh_aggregation_from, args.refresh_output_root, write=args.run)))
+        return
     if args.run:
         result = run(args.config, args.stages, participants=args.participants)
         if result.status.eq("failed").any():

@@ -47,6 +47,7 @@ class HeartRateConfig:
     min_good_portion_minutes: float = 10.0
     min_inference_minutes: float = 5.0
     skip_existing: bool = True
+    recruitment_tracker_path: Path | None = None
 
     @classmethod
     def from_toml(cls, config_path: str | Path) -> "HeartRateConfig":
@@ -59,6 +60,7 @@ class HeartRateConfig:
 
         return cls(
             input_root=_resolve_absolute_path(section["input_root"]),
+            recruitment_tracker_path=_resolve_absolute_path(section.get("recruitment_tracker_path")),
             output_root=_resolve_absolute_path(section["output_root"]),
             participant=section.get("participant"),
             visits=[str(visit) for visit in section.get("visits", ["T0", "T1"])],

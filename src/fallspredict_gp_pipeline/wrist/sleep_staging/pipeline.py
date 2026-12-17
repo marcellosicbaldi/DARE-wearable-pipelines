@@ -1,5 +1,7 @@
 """GP folder matching and entry points; model code remains in the shared core."""
 from pathlib import Path
+import json
+import pandas as pd
 
 from dare_wearables.wrist.sleep_staging.diary import load_diary_windows, subject_token
 from dare_wearables.wrist.sleep_staging import pipeline as core
@@ -28,6 +30,21 @@ def build_inventory(config):
         selection = {subject_token(p) for p in config.participant_ids}
         outside = ~inventory.subject.isin(selection)
         inventory.loc[outside, ["eligible", "reason"]] = [False, "outside_participant_selection"]
+    if config.recruitment_tracker_path is not None:
+        from dare_wearables.wrist.data_io.recording_window import recording_window
+        from dare_wearables.common.output_state import signature
+        for index, row in inventory.loc[inventory.eligible].iterrows():
+            acc = Path(row.ppg_path).with_name("acc.parquet")
+            window = recording_window(acc, config.recruitment_tracker_path, subject=row.subject, visit=row.visit)
+            left, right = max(row.diary_start, window.start), min(row.diary_end, window.end)
+            inventory.loc[index, "protocol_window"] = json.dumps(window.to_dict(), sort_keys=True)
+            inventory.loc[index, "protocol_acc_identity"] = signature({}, [acc])
+            inventory.loc[index, "analysis_start"] = left
+            inventory.loc[index, "analysis_end"] = right
+            if left >= right:
+                inventory.loc[index, ["eligible", "reason"]] = [False, "outside_protocol_window"]
+            else:
+                inventory.loc[index, "duration_hours"] = (right-left).total_seconds()/3600
     return inventory
 
 
@@ -38,4 +55,5 @@ def preflight(config):
 def run_wav2sleep(config, *, run_dir=None, participants=None, progress=print):
     inventory = build_inventory(config)
     return core.run_batch(inventory, config.to_dict(), run_dir=run_dir, participants=participants,
-                          source_files=Path(__file__).parent.glob("*.py"), progress=progress)
+                          source_files=[*Path(__file__).parent.glob("*.py"),
+                              Path(core.__file__).parents[1] / "data_io/recording_window.py"], progress=progress)

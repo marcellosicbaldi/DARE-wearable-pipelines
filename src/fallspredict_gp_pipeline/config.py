@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from dare_wearables.wrist.sleep.classifier import SleepNetOptions, validate_algorithm
+from dare_wearables.wrist.sleep.time_support import SleepMissingTimeOptions
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +60,7 @@ class EmpaticaSleepConfig:
     return_intermediates: bool = True
     sleep_wake_algorithm: str = "vh2015"
     sleepnet: SleepNetOptions = field(default_factory=SleepNetOptions)
+    missing_time: SleepMissingTimeOptions = field(default_factory=SleepMissingTimeOptions)
 
     @classmethod
     def from_toml(cls, config_path: str | Path) -> "EmpaticaSleepConfig":
@@ -83,6 +85,7 @@ class EmpaticaSleepConfig:
             participant=section.get("participant"),
             sleep_wake_algorithm=validate_algorithm(section.get("sleep_wake_algorithm", "vh2015")),
             sleepnet=SleepNetOptions.from_mapping(section.get("sleepnet")),
+            missing_time=SleepMissingTimeOptions.from_mapping(section.get("missing_time")),
             return_epoch_outputs=bool(section.get("return_epoch_outputs", True)),
             return_intermediates=bool(section.get("return_intermediates", True)),
         )

@@ -348,6 +348,7 @@ def run_legacy_hrv_pipeline(
     window_step: str | pd.Timedelta = "1 min",
     min_beats_per_window: int = 30,
     skip_existing: bool = True,
+    recruitment_tracker_path: str | Path | None = None,
     sleep_subject_col: str = "subject",
     sleep_start_col: str = "spt_start_sleeplog",
     sleep_end_col: str = "spt_end_sleeplog",
@@ -414,8 +415,14 @@ def run_legacy_hrv_pipeline(
         sleep_start_col=sleep_start_col,
         sleep_end_col=sleep_end_col,
     )
+    from dare_wearables.wrist.data_io.recording_window import recording_window, clip_signal, clip_intervals, save_window
+    window = recording_window(files["acc"], recruitment_tracker_path, subject=participant, visit=visit)
+    sleep_windows_df = clip_intervals(sleep_windows_df, window)
+    parameters["recording_window"] = window.to_dict() if window else None
+    if window:
+        run.outputs.append(output_dir / "recording_window.json")
     parameters["selected_sleep_windows"] = sleep_windows_df.to_json(date_format="iso")
-    key = signature(parameters, [files["ppg"], files["acc"], sleep_windows_source_path])
+    key = signature(parameters, [files["ppg"], files["acc"], sleep_windows_source_path, recruitment_tracker_path])
     if skip_existing and run.reusable(key):
         return {
             "participant": participant,
@@ -440,8 +447,9 @@ def run_legacy_hrv_pipeline(
             "sleep_windows_source": sleep_windows_source,
             "output_dir": output_dir,
         }
-    ppg_df = in_timezone(load_ppg(files["ppg"]), timezone)
-    acc_df = in_timezone(load_acc(files["acc"]), timezone)
+    ppg_df = clip_signal(in_timezone(load_ppg(files["ppg"]), timezone), window)
+    acc_df = clip_signal(in_timezone(load_acc(files["acc"]), timezone), window)
+    save_window(output_dir, window)
     if "ppg" not in ppg_df or acc_df.shape[1] != 3:
         raise ValueError("HRV requires a ppg column and three accelerometer axes.")
 
@@ -679,6 +687,7 @@ def run_hrv_pipeline_from_config(
         window_step=config.window_step,
         min_beats_per_window=config.min_beats_per_window,
         skip_existing=config.skip_existing,
+        recruitment_tracker_path=config.recruitment_tracker_path,
     )
 
 

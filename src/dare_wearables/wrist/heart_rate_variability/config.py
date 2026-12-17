@@ -59,6 +59,7 @@ class HRVConfig:
     skip_existing: bool = True
     method: str = DEFAULT_METHOD
     sqa_cache_dir: Path | None = None
+    recruitment_tracker_path: Path | None = None
 
     @classmethod
     def from_paths(
@@ -74,6 +75,7 @@ class HRVConfig:
         timezone: str = "Europe/Rome",
         method: str = DEFAULT_METHOD,
         sqa_cache_dir: str | Path | None = None,
+        recruitment_tracker_path: str | Path | None = None,
     ) -> "HRVConfig":
         return cls(
             input_root=Path(input_root),
@@ -87,6 +89,7 @@ class HRVConfig:
             timezone=timezone,
             method=method,
             sqa_cache_dir=Path(sqa_cache_dir).expanduser() if sqa_cache_dir else None,
+            recruitment_tracker_path=Path(recruitment_tracker_path).expanduser() if recruitment_tracker_path else None,
         )
 
     @classmethod
@@ -101,6 +104,7 @@ class HRVConfig:
 
         return cls(
             input_root=_resolve_absolute_path(section["input_root"]),
+            recruitment_tracker_path=_resolve_absolute_path(section.get("recruitment_tracker_path")),
             output_root=output_root,
             sleep_output_root=(
                 _resolve_absolute_path(section.get("sleep_output_root"))

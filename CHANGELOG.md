@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- Exclude internal unknown recording intervals from sleep wear coverage, union
+  them with nonwear without double-counting, and require saved unknown-time
+  evidence for aware recordings. Preserve the 85% wear threshold and bounded
+  sleep missing-time policy. Find Empatica sleep/activity exports through their
+  sensor directory, hash aggregate outputs, and provide a verified summary-only
+  refresh into a new directory without repeating signal processing or inference.
+
+- Retain sleep gap-sensitive metrics when unknown time is at most 60 seconds
+  and 0.5% of the elapsed SPT, with configurable study limits. Exclude unknown
+  seconds from sleep/wake durations, union overlapping missing intervals, audit
+  partial estimates and bounds, and retain masking for larger gaps. Apply the
+  same policy to VH2015 and SleepNet without changing labels or acquisition time.
+
+- Split BeliefPPG input at native ACC/PPG re-anchors instead of rejecting an
+  otherwise valid recording. Match spectral feature counts by trimming only
+  unmatched tails, preserve UTC prediction instants, and record portion support
+  and trimming in verified timing audits. Invalidate previous HR caches.
+
+- Apply one tracker-based Empatica analysis window to ACC, PPG and temperature
+  before calibration or signal processing: the first UTC acquisition sample
+  after Rome midnight on the recording date, followed by 168 elapsed hours.
+  Share bounds across sleep, circadian, HR, HRV and optional sleep models;
+  retain native gaps, audit bounds and invalidate incompatible cached results.
+
 - Route production gait through the pinned official MobGap pipeline with Ionescu
   detection and trust_gravity in a separate environment. Preserve calibrated
   sensor axes for gait and keep episode correction on the posture/TIB path.

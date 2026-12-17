@@ -161,10 +161,15 @@ clinical data is preserved. See [combined cohort exclusions](combined_cohorts.md
 The GP/Empatica sleep aggregation reads `sleep_output_all_guiders.csv`, keeps a
 recognized guider source and, if present, `spt_found = true`, then requires
 **at least 85% estimated wrist wear within that guider window**. It calculates
-coverage from `sleep_nonwear_windows.csv` and the observation span in
-`recording_info.csv`. Overlapping nonwear intervals are unioned; time outside
-the recorded span counts as unavailable. Missing coverage files are an error,
-while a valid nonwear table with no intervals means no detected nonwear.
+coverage from `sleep_nonwear_windows.csv`, `sleep_unknown_time.csv` and the
+observation span in `recording_info.csv`. Internal acquisition gaps, quarantined
+observations and time outside the recorded span supply no wear evidence.
+Intervals are clipped and unioned before subtraction. An interval marked both
+unknown and nonwear counts only as unknown; the audit partitions the elapsed
+window into observed wear, observed nonwear and unobserved support.
+Aware recordings require an explicit unknown-time table, which may be empty;
+missing evidence raises an error. Historical naive files without that audit
+retain the earlier span-only behavior, labelled `sleep-wear-legacy-span-v1`.
 
 This study rule is applied independently to diary, HDCZA and lower-back guiders,
 before averaging or counting nights. Guider coverage is the default because an
@@ -174,6 +179,14 @@ intended night was not recorded. Both guider and SPT coverage are reported in
 is preserved. `--wear-window spt` selects the alternative denominator and
 `--min-wear-fraction` controls the threshold. Exactly 85% passes. These are
 algorithm-defined wear estimates, not confirmed physical wear.
+
+`sleep-wear-observed-support-v2` records the corrected calculation. The QC table
+includes internal unknown minutes, recording-edge unknown minutes, observed
+minutes and wear minutes for each denominator. UTC interval arithmetic preserves
+both autumn occurrences and elapsed 23/25-hour local dates. The separate sleep
+summary policy still tolerates at most 60 unknown seconds **and** 0.5% of the
+SPT by default; changing wear coverage does not change those thresholds, labels
+or detector boundaries. Export metadata records the active coverage policy.
 
 The shared API accepts `min_wear_fraction=None` for an explicit historical run.
 The Ravenna adapter retains its existing policy; this change concerns the

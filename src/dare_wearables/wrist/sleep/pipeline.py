@@ -11,7 +11,8 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
-from dare_wearables.common.time import parse_times, TIME_POLICY, LOCAL_ZONE, observation_gaps, mark_unknown_sleep
+from dare_wearables.common.time import parse_times, TIME_POLICY, LOCAL_ZONE, observation_gaps
+from dare_wearables.wrist.sleep.time_support import apply_sleep_time_support, SleepMissingTimeOptions, SLEEP_TIME_SUPPORT_POLICY
 import polars as pl
 
 from dare_wearables.wrist.circadian.activity_intensity_empatica import (
@@ -488,7 +489,8 @@ def run_sleep_pipeline_gp_from_preprocessed(calibrated_df: pl.DataFrame,
                                             sleep_wake_algorithm: str = "vh2015",
                                             sleepnet_options: SleepNetOptions | dict | None = None,
                                             sleepnet_session=None,
-                                            guider_policy: str = "all") -> Dict[str, object]:
+                                            guider_policy: str = "all",
+                                            missing_time_options: SleepMissingTimeOptions | dict | None = None) -> Dict[str, object]:
     """
     Run the GP sleep pipeline from a shared preprocessed recording.
 
@@ -498,6 +500,7 @@ def run_sleep_pipeline_gp_from_preprocessed(calibrated_df: pl.DataFrame,
     """
     if guider_policy not in {"all", "diary_then_hdcza"}:
         raise ValueError("guider_policy must be 'all' or 'diary_then_hdcza'.")
+    missing_time_options = SleepMissingTimeOptions.from_mapping(missing_time_options)
     if save_folder is not None:
         os.makedirs(save_folder, exist_ok=True)
 
@@ -571,6 +574,17 @@ def run_sleep_pipeline_gp_from_preprocessed(calibrated_df: pl.DataFrame,
         allow_missing_file=True,
     )
 
+    bounds = info.get("recording_window")
+    if bounds and save_folder is not None:
+        import json
+        (Path(save_folder) / "recording_window.json").write_text(json.dumps(bounds, indent=2)+"\n")
+    if bounds:
+        from types import SimpleNamespace
+        from dare_wearables.wrist.data_io.recording_window import clip_intervals
+        window = SimpleNamespace(start=pd.Timestamp(bounds["start"]), end=pd.Timestamp(bounds["end"]))
+        diary_guider_df = clip_intervals(diary_guider_df, window, "guider_start", "guider_end")
+        lb_guider_df = clip_intervals(lb_guider_df, window, "guider_start", "guider_end")
+        spt_windows_df = clip_intervals(spt_windows_df, window)
     hdcza_guider_df = spt_windows_df
     if guider_policy == "diary_then_hdcza":
         hdcza_guider_df = select_hdcza_fallback(diary_guider_df, spt_windows_df)
@@ -614,7 +628,9 @@ def run_sleep_pipeline_gp_from_preprocessed(calibrated_df: pl.DataFrame,
                 guider_out, sleep_output, assigned = _run_sleep_for_guider_source(
                     source, windows, sib_bouts_df=result["boundary_bouts"],
                     sleepnet_epochs=result["epochs"], **arguments)
-            sleep_output = mark_unknown_sleep(sleep_output, unknown_support)
+            sleep_output = apply_sleep_time_support(sleep_output, unknown_support,
+                sleep_bouts=assigned, scored_epochs=result["epochs"] if sleep_wake_algorithm == "sleepnet" else None,
+                options=missing_time_options)
             guider_windows_by_source[source] = guider_out
             sleep_outputs_by_source[source] = sleep_output
             sib_in_guider_by_source[source] = assigned
@@ -645,6 +661,9 @@ def run_sleep_pipeline_gp_from_preprocessed(calibrated_df: pl.DataFrame,
     info = dict(info)
     info["guider_policy"] = guider_policy
     info["time_policy"] = TIME_POLICY
+    info["sleep_time_support_policy"] = SLEEP_TIME_SUPPORT_POLICY
+    info["sleep_missing_max_seconds"] = missing_time_options.max_seconds
+    info["sleep_missing_max_fraction"] = missing_time_options.max_fraction
     if save_folder is not None:
         unknown_support.to_csv(Path(save_folder) / "sleep_unknown_time.csv", index=False)
     if sleepnet_result is not None:
@@ -673,6 +692,7 @@ def run_sleep_pipeline_gp_from_preprocessed(calibrated_df: pl.DataFrame,
         "temp_df": temp_df,
         "calibrated_df": calibrated_df,
         "nonwear_df": nonwear_df,
+        "unknown_support_df": unknown_support,
         "sib_bouts_df": sib_bouts_df,
         "spt_windows_df": spt_windows_df,
         "sleep_output_df": sleep_output_df,
@@ -777,7 +797,8 @@ def run_sleep_pipeline_gp(acc_parquet_path: str | Path,
                           save_folder: Optional[str | Path] = None, *,
                           sleep_wake_algorithm: str = "vh2015",
                           sleepnet_options: SleepNetOptions | dict | None = None,
-                          sleepnet_session=None) -> Dict[str, object]:
+                          sleepnet_session=None,
+    missing_time_options: SleepMissingTimeOptions | dict | None = None) -> Dict[str, object]:
     """
     GP / Empatica sleep pipeline.
 
@@ -846,6 +867,7 @@ def run_sleep_pipeline_gp(acc_parquet_path: str | Path,
         sleep_wake_algorithm=sleep_wake_algorithm,
         sleepnet_options=sleepnet_options,
         sleepnet_session=sleepnet_session,
+        missing_time_options=missing_time_options,
         sib_change_thresh_deg=sib_change_thresh_deg,
         sib_min_bout_minutes=sib_min_bout_minutes,
         haspt_ignore_invalid=haspt_ignore_invalid,
@@ -907,7 +929,8 @@ def run_sleep_and_circadian_pipeline_gp(acc_parquet_path: str | Path,
                                         save_folder: Optional[str | Path] = None, *,
                                         sleep_wake_algorithm: str = "vh2015",
                                         sleepnet_options: SleepNetOptions | dict | None = None,
-                                        sleepnet_session=None) -> Dict[str, object]:
+                                        sleepnet_session=None,
+    missing_time_options: SleepMissingTimeOptions | dict | None = None) -> Dict[str, object]:
     """
     Combined GP pipeline that runs sleep, circadian, and activity-intensity
     analyses after a single shared Empatica preprocessing step.
@@ -951,6 +974,7 @@ def run_sleep_and_circadian_pipeline_gp(acc_parquet_path: str | Path,
         sleep_wake_algorithm=sleep_wake_algorithm,
         sleepnet_options=sleepnet_options,
         sleepnet_session=sleepnet_session,
+        missing_time_options=missing_time_options,
         sib_change_thresh_deg=sib_change_thresh_deg,
         sib_min_bout_minutes=sib_min_bout_minutes,
         haspt_ignore_invalid=haspt_ignore_invalid,
@@ -1021,7 +1045,8 @@ def run_wrist_from_preprocessed(preprocessed: dict, *,
     save_folder: Optional[str | Path] = None,
     sleep_wake_algorithm: str = "vh2015",
     sleepnet_options: SleepNetOptions | dict | None = None,
-    sleepnet_session=None) -> Dict[str, object]:
+    sleepnet_session=None,
+    missing_time_options: SleepMissingTimeOptions | dict | None = None) -> Dict[str, object]:
     """Run sleep, circadian and activity stages from either device's prepared data.
 
     The sensor adapter supplies calibrated acceleration, raw acceleration,
@@ -1055,6 +1080,7 @@ def run_wrist_from_preprocessed(preprocessed: dict, *,
         sleep_wake_algorithm=sleep_wake_algorithm,
         sleepnet_options=sleepnet_options,
         sleepnet_session=sleepnet_session,
+        missing_time_options=missing_time_options,
         sib_change_thresh_deg=sib_change_thresh_deg,
         sib_min_bout_minutes=sib_min_bout_minutes,
         haspt_ignore_invalid=haspt_ignore_invalid,
@@ -1147,6 +1173,8 @@ def run_wrist_from_preprocessed(preprocessed: dict, *,
             stage_status.append(activity_intensity_results.copy())
 
     combined_info = dict(preprocessed["info"])
+    for key in ("sleep_time_support_policy", "sleep_missing_max_seconds", "sleep_missing_max_fraction"):
+        combined_info[key] = sleep_results["info"].get(key)
     combined_info["available_guider_sources"] = sleep_results["info"].get("available_guider_sources", [])
     combined_info["activity_sleep_window_sources_used"] = (
         sorted(activity_sleep_windows["sleep_window_source"].unique().tolist())

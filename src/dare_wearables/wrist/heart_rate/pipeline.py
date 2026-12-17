@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -11,6 +12,12 @@ from dare_wearables.common.output_state import OutputRun, signature, clear_outpu
 
 from dare_wearables.wrist.heart_rate.config import HeartRateConfig
 from dare_wearables.wrist.heart_rate.io import find_empatica_ppg_acc_files, load_acc, load_ppg
+
+
+HR_TIME_POLICY = "native-segments-beliefppg-v2"
+# Pinned BeliefPPG 0.3.1 InputConfig: spectral windows are 8 s, stepped by 2 s.
+SPECTRAL_WINDOW_SECONDS = 8
+SPECTRAL_STRIDE_SECONDS = 2
 
 
 def build_heart_rate_output_dir(
@@ -35,16 +42,41 @@ def _split_recording_portions(
 ) -> tuple[list[pd.DataFrame], list[pd.DataFrame]]:
     portions = continuous_intersections(acc_df, ppg_df, gap_seconds=empty_gap_seconds,
                                         min_seconds=60 * min_good_portion_minutes,
-                                        acc_frequency=acc_frequency, ppg_frequency=ppg_frequency)
+                                        acc_frequency=acc_frequency, ppg_frequency=ppg_frequency,
+                                        split_irregular=True)
     return [a for a, _ in portions], [p for _, p in portions]
 
 
-@clear_outputs_on_failure({"output_subdir": ["hr_belief.csv", "hr_completion.json"]})
+def _match_feature_windows(acc, ppg, *, acc_frequency, ppg_frequency):
+    """Trim only an unmatched tail; BeliefPPG stacks ACC/PPG spectral windows.
+
+    Independent acquisition grids can yield different sample counts over the
+    same time interval. No samples are inserted, moved, averaged or resampled.
+    Equal feature counts leave the original inputs unchanged.
+    """
+    def count(frame, frequency):
+        return max(0, (len(frame) - SPECTRAL_WINDOW_SECONDS * frequency)
+                   // (SPECTRAL_STRIDE_SECONDS * frequency) + 1)
+    acc_count, ppg_count = count(acc, acc_frequency), count(ppg, ppg_frequency)
+    common = min(acc_count, ppg_count)
+    if not common:
+        return acc.iloc[:0], ppg.iloc[:0]
+    seconds = SPECTRAL_WINDOW_SECONDS + (common - 1) * SPECTRAL_STRIDE_SECONDS
+    if acc_count > common:
+        acc = acc.iloc[:int(seconds * acc_frequency)]
+    if ppg_count > common:
+        ppg = ppg.iloc[:int(seconds * ppg_frequency)]
+    return acc, ppg
+
+
+@clear_outputs_on_failure({"output_subdir": ["hr_belief.csv", "hr_completion.json", "recording_window.json",
+                                            "hr_timing.json", "hr_portions.csv"]})
 def run_heart_rate_pipeline(
     *,
     input_root: str | Path,
     output_root: str | Path,
     participant: str,
+    recruitment_tracker_path: str | Path | None = None,
     visit: str = "T0",
     sensor: str = "Empatica",
     output_subdir: str = "beliefppg",
@@ -60,6 +92,7 @@ def run_heart_rate_pipeline(
         raise ValueError("Inference duration and sampling frequencies must be positive.")
     parameters = {k: v for k, v in locals().items() if k != "skip_existing"}
     parameters["prediction_time_basis"] = "native_ppg_midpoint_indices_v1"
+    parameters["hr_time_policy"] = HR_TIME_POLICY
     output_dir = build_heart_rate_output_dir(
         output_root,
         participant=participant,
@@ -76,8 +109,14 @@ def run_heart_rate_pipeline(
         visit=visit,
         sensor=sensor,
     )
-    run = OutputRun(output_dir / "hr_completion.json", [output_path])
-    key = signature(parameters, [files["ppg"], files["acc"]])
+    timing_path, portions_path = output_dir / "hr_timing.json", output_dir / "hr_portions.csv"
+    run = OutputRun(output_dir / "hr_completion.json", [output_path, timing_path, portions_path])
+    from dare_wearables.wrist.data_io.recording_window import recording_window, clip_signal, save_window
+    window = recording_window(files["acc"], recruitment_tracker_path, subject=participant, visit=visit) if files["acc"] else None
+    parameters["recording_window"] = window.to_dict() if window else None
+    if window:
+        run.outputs.append(output_dir / "recording_window.json")
+    key = signature(parameters, [files["ppg"], files["acc"], recruitment_tracker_path])
     if skip_existing and run.reusable(key):
         return {
             "participant": participant,
@@ -111,7 +150,9 @@ def run_heart_rate_pipeline(
         raise
 
     ppg_df = load_ppg(files["ppg"])
-    acc_df = load_acc(files["acc"])
+    acc_df = clip_signal(load_acc(files["acc"]), window)
+    ppg_df = clip_signal(ppg_df, window)
+    save_window(output_dir, window)
     if ppg_df.shape[1] != 1 or acc_df.shape[1] != 3:
         raise ValueError("Heart-rate inference requires one PPG column and three accelerometer axes.")
 
@@ -128,8 +169,20 @@ def run_heart_rate_pipeline(
     time_hr_all = []
     uncertainty_all = []
     min_samples = int(acc_frequency * 60 * min_inference_minutes)
+    audit = []
 
-    for acc, ppg in zip(acc_df_portions, ppg_df_portions):
+    for portion, (acc, ppg) in enumerate(zip(acc_df_portions, ppg_df_portions)):
+        record = {"portion": portion, "acc_start": acc.index[0], "acc_last_sample": acc.index[-1],
+                  "ppg_start": ppg.index[0], "ppg_last_sample": ppg.index[-1],
+                  "acc_native_samples": len(acc), "ppg_native_samples": len(ppg)}
+        acc, ppg = _match_feature_windows(acc, ppg, acc_frequency=acc_frequency, ppg_frequency=ppg_frequency)
+        record.update(acc_input_samples=len(acc), ppg_input_samples=len(ppg),
+                      acc_tail_samples_trimmed=record["acc_native_samples"]-len(acc),
+                      ppg_tail_samples_trimmed=record["ppg_native_samples"]-len(ppg),
+                      acc_input_last_sample=acc.index[-1] if len(acc) else None,
+                      ppg_input_last_sample=ppg.index[-1] if len(ppg) else None,
+                      status="below_minimum_inference", predictions=0)
+        audit.append(record)
         if len(acc) < min_samples or len(ppg) < int(ppg_frequency * 60 * min_inference_minutes):
             continue
 
@@ -139,6 +192,7 @@ def run_heart_rate_pipeline(
             acc=acc.values,
             acc_freq=acc_frequency,
         )
+        record["status"] = "no_predictions"
         if len(hr) == 0:
             continue
         if len(hr) != len(uncertainty) or len(hr) != len(time_intervals):
@@ -155,6 +209,24 @@ def run_heart_rate_pipeline(
         hr_all.append(hr)
         uncertainty_all.append(uncertainty)
         time_hr_all.append(ppg.index.take(positions))
+        record.update(status="completed", predictions=len(hr))
+
+    pd.DataFrame(audit, columns=["portion", "acc_start", "acc_last_sample", "ppg_start", "ppg_last_sample",
+        "acc_native_samples", "ppg_native_samples", "acc_input_samples", "ppg_input_samples",
+        "acc_tail_samples_trimmed", "ppg_tail_samples_trimmed", "acc_input_last_sample", "ppg_input_last_sample",
+        "status", "predictions"]).to_csv(portions_path, index=False)
+    timing = {"hr_time_policy": HR_TIME_POLICY, "timestamp_basis": "native UTC PPG midpoint sample indices",
+              "segmentation": "intersect ACC/PPG runs; split gaps and off-cadence intervals in either stream",
+              "cadence_rtol": .02, "cadence_atol_seconds": 1e-6,
+              "acc_frequency": acc_frequency, "ppg_frequency": ppg_frequency,
+              "spectral_window_seconds": SPECTRAL_WINDOW_SECONDS, "spectral_stride_seconds": SPECTRAL_STRIDE_SECONDS,
+              "acc_recording_samples": len(acc_df), "ppg_recording_samples": len(ppg_df),
+              "eligible_portions": len(audit), "predicted_portions": len(hr_all),
+              "acc_samples_in_predicted_portions": sum(r["acc_input_samples"] for r in audit if r["status"] == "completed"),
+              "ppg_samples_in_predicted_portions": sum(r["ppg_input_samples"] for r in audit if r["status"] == "completed"),
+              "unpredicted_support": "unknown; no filling, padding, interpolation or gap compression",
+              "recording_window": window.to_dict() if window else None}
+    timing_path.write_text(json.dumps(timing, indent=2) + "\n")
 
     if len(hr_all) == 0:
         empty_output = pd.DataFrame(columns=["hr", "uncertainty"])
@@ -221,6 +293,7 @@ def run_heart_rate_from_config(
         min_good_portion_minutes=config.min_good_portion_minutes,
         min_inference_minutes=config.min_inference_minutes,
         skip_existing=config.skip_existing,
+        recruitment_tracker_path=config.recruitment_tracker_path,
     )
 
 
@@ -253,6 +326,7 @@ def run_heart_rate_batch_from_config(
                     min_good_portion_minutes=config.min_good_portion_minutes,
                     min_inference_minutes=config.min_inference_minutes,
                     skip_existing=config.skip_existing,
+                    recruitment_tracker_path=config.recruitment_tracker_path,
                 )
             )
     return results
