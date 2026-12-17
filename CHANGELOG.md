@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Retain sleep gap-sensitive metrics when unknown time is at most 60 seconds
+  and 0.5% of the elapsed SPT, with configurable study limits. Exclude unknown
+  seconds from sleep/wake durations, union overlapping missing intervals, audit
+  partial estimates and bounds, and retain masking for larger gaps. Apply the
+  same policy to VH2015 and SleepNet without changing labels or acquisition time.
+
 - Split BeliefPPG input at native ACC/PPG re-anchors instead of rejecting an
   otherwise valid recording. Match spectral feature counts by trimming only
   unmatched tails, preserve UTC prediction instants, and record portion support
