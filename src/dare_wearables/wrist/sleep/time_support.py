@@ -6,20 +6,23 @@ import pandas as pd
 
 from dare_wearables.common.time import utc_index
 
-SLEEP_TIME_SUPPORT_POLICY = "sleep-bounded-unknown-v2"
+SLEEP_TIME_SUPPORT_POLICY = "sleep-bounded-unknown-v3"
 
 
 @dataclass(frozen=True)
 class SleepMissingTimeOptions:
     # Explicit study settings, not a claimed validated clinical standard.
-    max_seconds: float = 60.
-    max_fraction: float = .005
+    max_seconds: float = 180.
+    # No percentage cutoff in the current study policy. Explicit legacy caps
+    # remain readable for deliberate historical reproductions.
+    max_fraction: float | None = None
 
     def __post_init__(self):
         if (isinstance(self.max_seconds, bool) or not np.isfinite(self.max_seconds) or self.max_seconds < 0
-                or isinstance(self.max_fraction, bool) or not np.isfinite(self.max_fraction)
-                or not 0 <= self.max_fraction <= 1):
-            raise ValueError("Missing-time limits require finite nonnegative seconds and a fraction in [0, 1].")
+                or (self.max_fraction is not None and (
+                    isinstance(self.max_fraction, bool) or not np.isfinite(self.max_fraction)
+                    or not 0 <= self.max_fraction <= 1))):
+            raise ValueError("Missing-time limits require finite nonnegative seconds and an optional fraction in [0, 1].")
 
     @classmethod
     def from_mapping(cls, value=None):
@@ -108,6 +111,7 @@ def apply_sleep_time_support(table, unknown, *, sleep_bouts=None, scored_epochs=
     for name, value in {
         "sleep_time_support_policy": SLEEP_TIME_SUPPORT_POLICY,
         "sleep_missing_max_seconds": options.max_seconds, "sleep_missing_max_fraction": options.max_fraction,
+        "sleep_missing_fraction_limit_enabled": options.max_fraction is not None,
         "unknown_time_seconds": 0., "unknown_time_fraction": 0., "observed_time_seconds": np.nan,
         "unknown_time_max_gap_seconds": 0., "unknown_time_n_intervals": 0,
         "time_support_status": "no_spt", "sleep_gap_metrics_available": False,
@@ -133,7 +137,8 @@ def apply_sleep_time_support(table, unknown, *, sleep_bouts=None, scored_epochs=
         ns = _duration(missing)
         window_ns = right.value-left.value
         seconds, fraction = ns/1e9, ns/window_ns
-        tolerated = seconds <= options.max_seconds and fraction <= options.max_fraction
+        tolerated = seconds <= options.max_seconds and (
+            options.max_fraction is None or fraction <= options.max_fraction)
         result.loc[label, ["unknown_time_seconds", "unknown_time_fraction", "observed_time_seconds",
                            "unknown_time_max_gap_seconds", "unknown_time_n_intervals"]] = [
             seconds, fraction, (window_ns-ns)/1e9, max((b.value-a.value for a, b in missing), default=0)/1e9, len(missing)]

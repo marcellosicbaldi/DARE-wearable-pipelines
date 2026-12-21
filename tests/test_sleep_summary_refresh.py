@@ -31,10 +31,34 @@ class RefreshTests(TestCase):
             frame = pd.read_csv(new/'sleep_output_all_guiders.csv')
             self.assertEqual(frame.WASO.iloc[0], '0 days 00:05:00')
             self.assertEqual(frame.time_support_status.iloc[0], 'tolerated_unknown_time')
+            self.assertEqual(report['options'], {'max_seconds': 180., 'max_fraction': None})
+            self.assertFalse(frame.sleep_missing_fraction_limit_enabled.iloc[0])
             self.assertEqual((new/'unrelated.txt').read_text(), 'preserve verbatim')
             self.assertEqual(_hashes(folder), before)
             with self.assertRaises(FileExistsError):
                 refresh_saved_sleep(root/'old', root/'new', ['900001'])
+
+    def test_summary_only_retains_support_and_restores_three_minute_policy_without_copying_epochs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp);folder = self.fixture(root/'old')
+            start = pd.Timestamp('2025-03-30T00:00Z')
+            pd.DataFrame({'start': [start], 'end': [start+pd.Timedelta(seconds=133.33589645)]}).to_csv(
+                folder/'sleep_unknown_time.csv', index=False)
+            (folder/'sleep_spt_night_epochs.csv').write_text('large immutable source table')
+            (folder/'sleep_nonwear_windows.csv').write_text('start,end\n')
+            before = _hashes(folder)
+            report = refresh_saved_sleep(root/'old', root/'new', ['900001'], summary_only=True)
+            new = root/'new/900001/T0/Empatica/sleep_circadian'
+            self.assertTrue(report['summary_only'])
+            self.assertTrue((new/'sleep_nonwear_windows.csv').is_file())
+            self.assertFalse((new/'sleep_spt_night_epochs.csv').exists())
+            self.assertFalse((new/'unrelated.txt').exists())
+            frame = pd.read_csv(new/'sleep_output_all_guiders.csv')
+            self.assertEqual(frame.time_support_status.iloc[0], 'tolerated_unknown_time')
+            self.assertTrue(frame.WASO.notna().all())
+            self.assertGreater(frame.unknown_time_seconds.iloc[0], 60)
+            self.assertLessEqual(frame.unknown_time_seconds.iloc[0], 180)
+            self.assertEqual(_hashes(folder), before)
 
     def test_naive_support_and_missing_evidence_are_rejected_without_partial_publication(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -49,6 +73,26 @@ class RefreshTests(TestCase):
             with self.assertRaises(ValueError):
                 refresh_saved_sleep(root/'old', root/'new', ['900001'])
             self.assertFalse((root/'new').exists())
+
+    def test_missing_assigned_bouts_are_allowed_only_for_legitimate_no_spt_results(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp);folder = self.fixture(root/'old')
+            (folder/'sleep_sib_in_guider_all.csv').unlink()
+            with self.assertRaisesRegex(ValueError, 'missing assigned sleep bouts'):
+                refresh_saved_sleep(root/'old', root/'rejected', ['900001'], summary_only=True)
+            self.assertFalse((root/'rejected').exists())
+            table = pd.read_csv(folder/'sleep_output_all_guiders.csv')
+            table[['spt_start', 'spt_end', 'TST', 'WASO']] = None
+            table['spt_found'] = False
+            table.to_csv(folder/'sleep_output_all_guiders.csv', index=False)
+            before = _hashes(folder)
+            report = refresh_saved_sleep(root/'old', root/'new', ['900001'], summary_only=True)
+            frame = pd.read_csv(root/'new/900001/T0/Empatica/sleep_circadian/sleep_output_all_guiders.csv')
+            self.assertEqual(frame.time_support_status.iloc[0], 'no_spt')
+            self.assertFalse(frame.sleep_gap_metrics_available.iloc[0])
+            self.assertTrue(frame.WASO.isna().all())
+            self.assertEqual(report['recordings'][0]['assigned_bouts_source'], 'not_required_no_spt')
+            self.assertEqual(_hashes(folder), before)
 
     def test_changed_sources_prevent_publication_and_source_destination_cannot_overlap(self):
         with tempfile.TemporaryDirectory() as tmp:

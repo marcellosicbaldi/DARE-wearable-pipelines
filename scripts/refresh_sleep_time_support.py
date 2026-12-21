@@ -6,6 +6,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'src'))
 from dare_wearables.wrist.sleep.refresh import refresh_saved_sleep
+from dare_wearables.wrist.sleep.time_support import SleepMissingTimeOptions
 
 
 def main():
@@ -16,12 +17,17 @@ def main():
     parser.add_argument('--visit', default='T0')
     parser.add_argument('--sensor', default='Empatica')
     parser.add_argument('--sleep-subdir', default='sleep_circadian')
-    parser.add_argument('--max-unknown-seconds', type=float, default=60.)
-    parser.add_argument('--max-unknown-fraction', type=float, default=.005)
+    parser.add_argument('--summary-only', action='store_true',
+                        help='Copy only sleep-summary/support evidence and circadian metrics; omit large epoch tables.')
+    parser.add_argument('--max-unknown-seconds', type=float, default=SleepMissingTimeOptions().max_seconds,
+                        help='Inclusive cumulative unknown-time cap per SPT (default: 180 seconds).')
+    parser.add_argument('--max-unknown-fraction', type=float, default=None,
+                        help='Optional legacy fraction cap; omitted by the current duration-only study policy.')
     args = parser.parse_args()
     refresh_saved_sleep(args.source_root, args.output_root, args.participant_ids, visit=args.visit,
         sensor=args.sensor, sleep_subdir=args.sleep_subdir,
-        options={'max_seconds': args.max_unknown_seconds, 'max_fraction': args.max_unknown_fraction})
+        options={'max_seconds': args.max_unknown_seconds, 'max_fraction': args.max_unknown_fraction},
+        summary_only=args.summary_only)
     print('Saved refreshed sleep summaries:', args.output_root)
 
 

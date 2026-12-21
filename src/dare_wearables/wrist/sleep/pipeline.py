@@ -669,6 +669,7 @@ def run_sleep_pipeline_gp_from_preprocessed(calibrated_df: pl.DataFrame,
     info["sleep_invalid_calibrated_samples"] = int(unknown_support.attrs.get("invalid_calibrated_samples", 0))
     info["sleep_missing_max_seconds"] = missing_time_options.max_seconds
     info["sleep_missing_max_fraction"] = missing_time_options.max_fraction
+    info["sleep_missing_fraction_limit_enabled"] = missing_time_options.max_fraction is not None
     if save_folder is not None:
         unknown_support.to_csv(Path(save_folder) / "sleep_unknown_time.csv", index=False)
     if sleepnet_result is not None:
@@ -1178,7 +1179,8 @@ def run_wrist_from_preprocessed(preprocessed: dict, *,
             stage_status.append(activity_intensity_results.copy())
 
     combined_info = dict(preprocessed["info"])
-    for key in ("sleep_time_support_policy", "sleep_missing_max_seconds", "sleep_missing_max_fraction"):
+    for key in ("sleep_time_support_policy", "sleep_missing_max_seconds", "sleep_missing_max_fraction",
+                "sleep_missing_fraction_limit_enabled"):
         combined_info[key] = sleep_results["info"].get(key)
     combined_info["available_guider_sources"] = sleep_results["info"].get("available_guider_sources", [])
     combined_info["activity_sleep_window_sources_used"] = (

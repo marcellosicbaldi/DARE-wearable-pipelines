@@ -18,7 +18,7 @@ sleep_wake_algorithm = "vh2015" # Or "sleepnet"; see docs/sleepnet.md for runtim
 return_epoch_outputs = true
 return_intermediates = false
 
-# Study limits: both must pass; missing time remains explicitly audited.
+# Study limit: at most three minutes per SPT, with no percentage cutoff.
+# Remove any max_fraction entry when migrating an older configuration.
 [empatica_sleep.missing_time]
-max_seconds = 60.0
-max_fraction = 0.005
+max_seconds = 180.0

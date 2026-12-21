@@ -39,19 +39,36 @@ class MissingTimeTests(TestCase):
         self.assertEqual(out.TST_upper_bound-out.TST_lower_bound, pd.Timedelta(seconds=20))
         self.assertTrue(np.isfinite(out.sleep_efficiency))
 
-    def test_both_inclusive_limits_and_one_nanosecond_above(self):
+    def test_default_three_minute_cap_is_inclusive_and_has_no_percentage_limit(self):
+        self.assertEqual(SleepMissingTimeOptions().max_seconds, 180)
+        self.assertIsNone(SleepMissingTimeOptions().max_fraction)
+        left, _, bouts, table = self.fixture(duration=1200)
+        for seconds, allowed in [(96.49198151, True), (133.33589645, True),
+                                 (180, True), (180.000000001, False), (209.34228882, False)]:
+            with self.subTest(seconds=seconds):
+                unknown = pd.DataFrame({'start': [left+pd.Timedelta(seconds=100)],
+                                        'end': [left+pd.Timedelta(seconds=100)+pd.Timedelta(seconds=seconds)]})
+                out = apply_sleep_time_support(table, unknown, sleep_bouts=bouts).iloc[0]
+                self.assertEqual(out.sleep_gap_metrics_available, allowed)
+                self.assertEqual(pd.notna(out.WASO), allowed)
+                self.assertFalse(out.sleep_missing_fraction_limit_enabled)
+                self.assertIsNone(out.sleep_missing_max_fraction)
+                self.assertAlmostEqual(out.unknown_time_fraction, seconds/1200)
+
+    def test_explicit_legacy_limits_remain_reproducible(self):
+        options = {'max_seconds': 60, 'max_fraction': .005}
         left, _, bouts, table = self.fixture(duration=12000)  # 60 s is exactly 0.5%.
         for seconds, allowed in [(60, True), (60.000000001, False)]:
-            out = apply_sleep_time_support(table, self.gaps(left, [(100, 100+seconds)]), sleep_bouts=bouts).iloc[0]
+            out = apply_sleep_time_support(table, self.gaps(left, [(100, 100+seconds)]), sleep_bouts=bouts, options=options).iloc[0]
             self.assertEqual(out.sleep_gap_metrics_available, allowed)
             self.assertEqual(pd.notna(out.WASO), allowed)
         # A small absolute gap can still be excessive in a short window.
         left, _, bouts, table = self.fixture(duration=1200)
-        out = apply_sleep_time_support(table, self.gaps(left, [(100, 107)]), sleep_bouts=bouts).iloc[0]
+        out = apply_sleep_time_support(table, self.gaps(left, [(100, 107)]), sleep_bouts=bouts, options=options).iloc[0]
         self.assertFalse(out.sleep_gap_metrics_available)
         # Conversely, a long night cannot override the absolute 60-s cap.
         left, _, bouts, table = self.fixture(duration=24*3600)
-        self.assertFalse(apply_sleep_time_support(table, self.gaps(left, [(100, 161)]), sleep_bouts=bouts).sleep_gap_metrics_available.iloc[0])
+        self.assertFalse(apply_sleep_time_support(table, self.gaps(left, [(100, 161)]), sleep_bouts=bouts, options=options).sleep_gap_metrics_available.iloc[0])
 
     def test_union_clipping_and_unknown_only_gap_do_not_invent_an_awakening(self):
         left, _, bouts, table = self.fixture()
@@ -99,7 +116,7 @@ class MissingTimeTests(TestCase):
         self.assertEqual(out.WASO, pd.Timedelta(seconds=270))
         self.assertEqual(out.n_awakenings, 1)
         self.assertEqual(out.TST+out.WASO+pd.Timedelta(seconds=31), pd.Timedelta(hours=8))
-        epochs.loc[110:112, 'raw_label'] = np.nan
+        epochs.loc[110:115, 'raw_label'] = np.nan
         self.assertFalse(apply_sleep_time_support(table, raw, scored_epochs=epochs).sleep_gap_metrics_available.iloc[0])
 
     def test_no_spt_and_invalid_policy_or_intervals_fail_explicitly(self):
@@ -139,3 +156,8 @@ class MissingTimeTests(TestCase):
             path.write_text(f'[empatica_sleep]\nsilver_root="{root}"\noutput_root="{root}/out"\n'
                             '[empatica_sleep.missing_time]\nmax_seconds=30\nmax_fraction=0.001\n')
             self.assertEqual(EmpaticaSleepConfig.from_toml(path).missing_time, config.missing_time)
+            path.write_text(f'[empatica_sleep]\nsilver_root="{root}"\noutput_root="{root}/out"\n'
+                            '[empatica_sleep.missing_time]\nmax_seconds=180\n')
+            current = EmpaticaSleepConfig.from_toml(path).missing_time
+            self.assertEqual(current, SleepMissingTimeOptions(180, None))
+            self.assertIsNone(ComparisonConfig(root, root/'comparison').missing_time.max_fraction)

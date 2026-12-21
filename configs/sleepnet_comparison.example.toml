@@ -20,8 +20,8 @@ min_valid_nights = 3
 guider_policy = "diary_then_hdcza"
 
 [sleepnet_comparison.missing_time]
-max_seconds = 60.0
-max_fraction = 0.005
+# Duration-only study policy; remove max_fraction from older configurations.
+max_seconds = 180.0
 
 [sleepnet_comparison.sleepnet]
 inference_python = "~/miniconda3/envs/sleepnet/bin/python"

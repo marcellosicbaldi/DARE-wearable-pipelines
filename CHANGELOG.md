@@ -14,8 +14,10 @@
   sensor directory, hash aggregate outputs, and provide a verified summary-only
   refresh into a new directory without repeating signal processing or inference.
 
-- Retain sleep gap-sensitive metrics when unknown time is at most 60 seconds
-  and 0.5% of the elapsed SPT, with configurable study limits. Exclude unknown
+- Retain sleep gap-sensitive metrics when cumulative unknown time is at most
+  three minutes per SPT, without a percentage cutoff. Record the duration-only
+  policy as `sleep-bounded-unknown-v3` and support isolated saved-summary
+  refreshes without copying large epoch tables. Exclude unknown
   seconds from sleep/wake durations, union overlapping missing intervals, audit
   partial estimates and bounds, and retain masking for larger gaps. Apply the
   same policy to VH2015 and SleepNet without changing labels or acquisition time.
