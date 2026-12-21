@@ -517,6 +517,38 @@ def aggregate_sleep(
     return pd.DataFrame(rows).reindex(columns=_output_columns()).sort_values("subject").reset_index(drop=True)
 
 
+def sleep_assumption_summary(audit: pd.DataFrame) -> pd.DataFrame:
+    """Keep assumed and observed sleep distinct over the same wear-valid nights."""
+    columns = ["subject", "visit", "guider_source", "n_wear_valid_nights", "n_assumed_sleep_nights",
+               "assumed_sleep_minutes_total", "unknown_minutes_total", "observed_tst_mean_min",
+               "observed_tst_median_min", "observed_waso_mean_min", "observed_waso_median_min",
+               "assumption_metadata_available", "sleep_time_support_policies"]
+    if audit.empty:
+        return pd.DataFrame(columns=columns)
+    rows = []
+    for keys, group in audit.groupby(["subject", "visit", "guider_source"], dropna=False, sort=True):
+        valid = group.loc[_is_true(group.sleep_wear_valid)]
+        available = {"assumed_sleep_seconds", "sleep_point_estimate_basis", "observed_tst",
+                     "observed_wake"}.issubset(group)
+        row = dict(zip(columns[:3], keys))
+        row.update(n_wear_valid_nights=len(valid), assumption_metadata_available=available,
+                   sleep_time_support_policies=";".join(sorted(group.get(
+                       "sleep_time_support_policy", pd.Series(dtype=str)).dropna().astype(str).unique())))
+        row.update({name: np.nan for name in columns[4:11]})
+        if available:
+            assumed = pd.to_numeric(valid.assumed_sleep_seconds, errors="coerce")
+            row.update(n_assumed_sleep_nights=int(assumed.gt(0).sum()),
+                       assumed_sleep_minutes_total=float(assumed.sum()) / 60.)
+            if "unknown_time_seconds" in valid:
+                row["unknown_minutes_total"] = float(pd.to_numeric(
+                    valid.unknown_time_seconds, errors="coerce").sum()) / 60.
+            for source, target in (("observed_tst", "observed_tst"), ("observed_wake", "observed_waso")):
+                for method in AGGREGATION_METHODS:
+                    row[f"{target}_{method}_min"] = _aggregate_timedelta_minutes(valid[source], method)
+        rows.append(row)
+    return pd.DataFrame(rows, columns=columns)
+
+
 def write_sleep_exports(
     silver_root: str | Path,
     *,
@@ -563,6 +595,18 @@ def write_sleep_exports(
             columns=["subject", "visit", "sleep_wear_valid", "sleep_wear_exclusion_reason"],
         )
         audit.to_csv(output_dir / f"sleep_{visit}_wear_qc.csv", index=False)
+        assumption_name = f"sleep_{visit}_assumptions.csv"
+        sleep_assumption_summary(audit).to_csv(output_dir / assumption_name, index=False)
+        metadata_path = output_dir / f"sleep_{visit}_aggregation.json"
+        metadata = json.loads(metadata_path.read_text())
+        metadata.update({
+            "sleep_time_support_policies": sorted(audit.get(
+                "sleep_time_support_policy", pd.Series(dtype=str)).dropna().astype(str).unique().tolist()),
+            "assumption_audit": assumption_name,
+            "assumption_scope": "Sleep summary estimates only; observed durations retained separately. "
+                                "Raw labels, unknown-time evidence, wear, boundaries and cardiac windows are unchanged.",
+        })
+        metadata_path.write_text(json.dumps(metadata, indent=2) + "\n")
     return mean_path, median_path, mean_df, median_df
 
 

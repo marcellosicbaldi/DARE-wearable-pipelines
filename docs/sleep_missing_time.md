@@ -1,86 +1,96 @@
-# Sleep summaries with small amounts of missing time
+# Sleep summaries under a bounded missing-as-sleep assumption
 
-Policy `sleep-bounded-unknown-v3` retains WASO, awakening counts, sleep
-efficiency and fragmentation when cumulative missing support within the SPT is
-**at most 180 seconds (three minutes), with no percentage cutoff**. The limit
-is inclusive and applies to the union of all unknown intervals, rather than to
-each gap separately. Missing fraction remains descriptive QC only.
-These are explicit study settings, not a claimed validated clinical standard.
-The settings are configurable under `[empatica_sleep.missing_time]` or
-`[sleepnet_comparison.missing_time]` as `max_seconds = 180.0`. Remove an existing
-`max_fraction` entry when migrating a local TOML file. Python entry points accept
-`missing_time_options`; `max_fraction=None` explicitly disables the percentage
-cap. An explicitly supplied numeric fraction remains supported for deliberate
-historical reproductions, but is not part of the current study setting.
-Setting `max_seconds=0` restores strict masking whenever any time is unobserved.
+Policy `sleep-bounded-unknown-v4` assumes unknown time within an existing sleep
+period (SPT) is sleep when cumulative unknown time is **at most 3,600 seconds
+(one hour), with no percentage cutoff**. The limit is inclusive and applies to
+the union of all unknown intervals in the SPT, rather than to each gap separately.
+This is the chosen study assumption, not observed sleep or a validated standard.
 
-All intervals remain half-open UTC instants. Overlapping missing intervals are
-unioned and clipped to the SPT. Local diary interpretation and DST handling do
-not change. No source samples, classifier labels or sleep boundaries are moved,
-filled, averaged or interpolated.
+Configure `[empatica_sleep.missing_time]` or `[sleepnet_comparison.missing_time]`:
 
-For VH2015, summaries are reconstructed from the assigned native SIB bouts.
-Unknown seconds inside those bouts are excluded from TST; unknown seconds
-between bouts are excluded from WASO. A gap containing only unknown support
-does not create an awakening. Longest-bout and longest-wake-gap estimates use
-the observed duration of each identified bout/gap; tolerated missing time is
-not turned into a new bout boundary. Sleep efficiency retains its elapsed-SPT
-denominator, with observed TST as numerator. This is a partial estimate rather
-than an assertion that the missing time was wake. Awake rates retain their
-established SPT/TST denominators.
+```toml
+max_seconds = 3600.0
+assume_missing_sleep = true
+```
 
-SleepNet uses its scored sleep/wake epochs instead of assigning the space
-between sustained boundary bouts to wake. Unscored/unreturned model support is
-included in the missing-time union alongside raw recording gaps. Awakening
-counts require observed sleep-to-wake transitions. Prediction/classification
-is never rerun by a summary refresh.
+Remove any existing `max_fraction` entry to disable the percentage cap. Python
+entry points accept `SleepMissingTimeOptions`; `max_fraction=None` disables that
+cap. Explicit numeric fractions remain supported for historical reproduction.
+`assume_missing_sleep=false` retains observed-only point estimates under the
+chosen cap. To reproduce the earlier three-minute rule, also set
+`max_seconds=180.0`. Setting `max_seconds=0` masks gap-sensitive metrics whenever
+any time is unobserved. Frozen historical run configurations are not edited.
 
-Every output retains missing seconds/fraction, maximum missing interval,
-interval count, observed support, configured limits and policy. Status is
-`observed`, `tolerated_unknown_time`, `incomplete_unknown_time`, or `no_spt`.
-`sleep_gap_metrics_available` identifies whether gap-sensitive point estimates
-are retained. `sleep_missing_fraction_limit_enabled=false` and an empty/null
-`sleep_missing_max_fraction` record the absence of a percentage limit. TST/WASO
-lower and upper duration bounds include the unresolved
-support explicitly. For larger gaps, WASO/awakening/efficiency/fragmentation
-remain unavailable; observed TST and duration bounds remain descriptive, as
-before. Existing wear rules and minimum-night rules are independent.
+## What the assumption changes
 
-Frozen staged runs and SleepNet comparisons include the changed source and
-settings in their identities. Use new versioned output roots. Existing completed
-results, HR/HRV predictions and signal files are not modified automatically.
+For an eligible SPT with unknown support:
+
+- TST is observed sleep plus unknown seconds; WASO is observed wake only.
+  TST plus WASO equals elapsed SPT duration.
+- Sleep efficiency uses that assumed TST over elapsed SPT duration.
+- Longest bouts, awakening counts and fragmentation use the completed summary
+  sleep/wake partition. Assumed sleep can bridge observed sleep or split an
+  observed wake interval. These continuity estimates are assumption-based too.
+
+VH2015 uses its assigned native SIB bouts. SleepNet uses its scored sleep/wake
+epochs, adding unreturned/unscored model support to the unknown-time union.
+The assumption changes summaries only: source samples, SIBs, raw prediction
+labels, diary/SPT boundaries and cardiac input windows are unchanged. Unknown
+time remains unknown acquisition support and supplies no wear evidence.
+The independent 85% wear and three-night cohort rules still apply.
+
+Every row retains `observed_tst`, `observed_wake`,
+`observed_longest_sleep_bout`, `observed_longest_wake_gap`,
+`observed_n_awakenings` and `observed_sleep_efficiency`, along with unknown
+seconds/fraction, maximum gap, interval count, observed support and duration
+bounds. `assumed_sleep_seconds` records the amount added to summary sleep;
+`sleep_point_estimate_basis=missing_as_sleep` identifies the assumption.
+`sleep_missing_assume_sleep`, the cap and policy identify the configured rule.
+Fully observed nights retain their existing values exactly.
+
+With more than one hour unknown, no seconds are assumed asleep. WASO,
+awakening, efficiency and fragmentation point estimates remain unavailable;
+observed TST and duration bounds remain descriptive. The rule does not create
+or extend an SPT when no sleep period was found. All intervals are half-open
+UTC instants; Rome diary interpretation and both autumn occurrences remain
+intact. A DST night can span a different elapsed duration from its wall clocks.
+
+SleepNet prediction coverage and completeness retain the original missing
+support. A summary assumption never turns an unscored epoch into a model
+prediction. Source/configuration identities protect caches across policies.
 
 ## Refresh completed VH2015 summaries
 
-`scripts/refresh_sleep_time_support.py` reconstructs metrics from saved SIB
-bouts and the gap audit, copies the saved sleep folders to a new root, verifies
-source/output hashes, and records the derivation. It never recalibrates signals
-or invokes a classifier, HR model, HRV detector or gait processing. Existing or
-overlapping destinations, naive interval timestamps and missing source evidence
-are rejected. SPT/guider boundaries and night IDs remain unchanged, so existing
-HR/HRV input windows do not change. Rebuild sleep/combined exports from the new
-sleep root; this command does not mutate or re-sign frozen cohort run markers.
+`scripts/refresh_sleep_time_support.py` reconstructs summaries from saved SIB
+bouts and unknown-time evidence, copies the saved tables to a new root, verifies
+hashes and records the derivation. It never recalibrates signals or invokes
+sleep, HR, HRV or gait processing. Existing/overlapping destinations, naive
+interval timestamps and missing source evidence are rejected.
 
 ```bash
 python scripts/refresh_sleep_time_support.py \
   --source-root ~/dare-data/analyses/previous/wrist \
-  --output-root ~/dare-data/analyses/sleep_bounded_unknown_v3/wrist \
-  --summary-only --max-unknown-seconds 180 \
+  --output-root ~/dare-data/analyses/sleep_missing_as_sleep1h_v1/wrist \
+  --summary-only --max-unknown-seconds 3600 --assume-missing-sleep \
   --participant-ids 900001
 ```
 
-The saved-summary command currently supports VH2015. SleepNet applies the same
-policy in the live shared pipeline using its guider-specific scored epochs;
-its prediction caches remain protected by frozen source/configuration checks.
-
-`--summary-only` publishes just the saved sleep tables, assigned bouts,
+The saved-summary command supports VH2015. SleepNet applies the same policy in
+the live shared pipeline using its guider-specific scored epochs.
+`--summary-only` publishes the saved sleep tables, assigned bouts,
 unknown/nonwear evidence, recording metadata/window and available circadian
-metrics needed for sleep aggregation. Large epoch tables and unrelated source
-files stay in their immutable parent locations. The manifest identifies this
-limited derivative and hashes each retained source and refreshed output. Without
-that flag, the command keeps its full-folder-copy behavior. Reuse unchanged
-HR/HRV/activity results from the parent when preparing a separate aggregate
-refresh: the missing-time rule changes no SPT boundaries or cardiac input windows.
-Saved recordings without any SPT may legitimately lack an assigned-bout table;
-their existing `no_spt` results remain empty. A missing assigned-bout table for
-any recording with saved SPT boundaries is still rejected.
+metrics needed for aggregation. Large epoch tables remain in immutable parent
+locations. Without that flag the command retains its full-folder-copy behavior.
+No-SPT recordings may lack a bout table; an SPT without assigned bouts is rejected.
+
+Rebuild sleep exports from the new root. With wear QC enabled,
+`gp-aggregate-sleep` also writes `sleep_T0_assumptions.csv`, with assumed amounts
+and observed-only mean/median TST and WASO over the same wear-valid nights.
+Nightly detail remains in `sleep_T0_wear_qc.csv`. These audit exports do not
+replace the independent minimum-night eligibility check. Legacy files without
+assumption metadata report that absence rather than claiming zero assumed time.
+
+Use a new versioned aggregate root and retain the derivation manifest. Unchanged
+HR/HRV/activity results can be retained from their verified parent because sleep
+boundaries and cardiac input windows are unchanged. Existing completed results
+and frozen cohort completion markers must not be overwritten or re-signed.

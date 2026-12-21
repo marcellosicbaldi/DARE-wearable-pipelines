@@ -184,9 +184,11 @@ algorithm-defined wear estimates, not confirmed physical wear.
 includes internal unknown minutes, recording-edge unknown minutes, observed
 minutes and wear minutes for each denominator. UTC interval arithmetic preserves
 both autumn occurrences and elapsed 23/25-hour local dates. The separate sleep
-summary policy tolerates at most 180 cumulative unknown seconds in the SPT,
-with no percentage cutoff by default; changing wear coverage does not change that limit, labels
-or detector boundaries. Export metadata records the active coverage policy.
+summary policy assumes missing time is sleep when cumulative unknown time in
+the existing SPT is at most one hour, with no percentage cutoff. Assumed and
+observed durations are audited separately; unknown time still supplies no wear
+evidence. Changing wear coverage does not change this limit, labels or detector
+boundaries. Export metadata records the active coverage and summary policies.
 
 The shared API accepts `min_wear_fraction=None` for an explicit historical run.
 The Ravenna adapter retains its existing policy; this change concerns the

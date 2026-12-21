@@ -103,6 +103,7 @@ def refresh_saved_sleep(source_root, output_root, participant_ids, *, visit='T0'
             info['sleep_time_support_policy'] = SLEEP_TIME_SUPPORT_POLICY
             info['sleep_missing_max_seconds'], info['sleep_missing_max_fraction'] = options.max_seconds, options.max_fraction
             info['sleep_missing_fraction_limit_enabled'] = options.max_fraction is not None
+            info['sleep_missing_assume_sleep'] = options.assume_missing_sleep
             info.to_csv(destination/'recording_info.csv', index=False)
             if _hashes(original, names=names) != before:
                 raise ValueError('Saved source outputs changed during the refresh.')

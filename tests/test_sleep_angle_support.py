@@ -85,7 +85,9 @@ class AngleSupportTests(unittest.TestCase):
         sleep = pd.DataFrame({"night_id": [1], "start": [left], "end": [right]})
         metrics = apply_sleep_time_support(table, missing, sleep_bouts=sleep).iloc[0]
         self.assertEqual(metrics.unknown_time_seconds, 5)
-        self.assertEqual(metrics.TST, pd.Timedelta(hours=8, seconds=-5))
+        self.assertEqual(metrics.observed_tst, pd.Timedelta(hours=8, seconds=-5))
+        self.assertEqual(metrics.TST, pd.Timedelta(hours=8))
+        self.assertEqual(metrics.assumed_sleep_seconds, 5)
         self.assertEqual(metrics.WASO, pd.Timedelta(0))
         self.assertTrue(metrics.sleep_gap_metrics_available)
 

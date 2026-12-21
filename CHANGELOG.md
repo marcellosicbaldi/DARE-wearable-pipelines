@@ -14,13 +14,12 @@
   sensor directory, hash aggregate outputs, and provide a verified summary-only
   refresh into a new directory without repeating signal processing or inference.
 
-- Retain sleep gap-sensitive metrics when cumulative unknown time is at most
-  three minutes per SPT, without a percentage cutoff. Record the duration-only
-  policy as `sleep-bounded-unknown-v3` and support isolated saved-summary
-  refreshes without copying large epoch tables. Exclude unknown
-  seconds from sleep/wake durations, union overlapping missing intervals, audit
-  partial estimates and bounds, and retain masking for larger gaps. Apply the
-  same policy to VH2015 and SleepNet without changing labels or acquisition time.
+- Assume unknown time within an existing SPT is sleep when its cumulative
+  duration is at most one hour, without a percentage cutoff. Record this study
+  assumption as `sleep-bounded-unknown-v4`, retain observed-only durations and
+  bounds, and export assumed-sleep amounts separately. Keep masking for larger
+  gaps and support isolated saved-summary refreshes. Apply the shared rule to
+  VH2015 and SleepNet without changing labels, wear, boundaries or acquisition time.
 
 - Split BeliefPPG input at native ACC/PPG re-anchors instead of rejecting an
   otherwise valid recording. Match spectral feature counts by trimming only
