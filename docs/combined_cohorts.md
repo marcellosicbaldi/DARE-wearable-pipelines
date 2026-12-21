@@ -173,6 +173,12 @@ The selected columns are `sleep_tst_min`, `sleep_waso_min`,
 `sleep_guider_end_clock_h`. The selected clock variables are built before the
 existing HDCZA source-clock column omissions.
 
+Final exports place the selected `sleep_*` measurements, source, night count
+and any selected-sleep missing-time metadata immediately after `has_redcap`,
+before `sleep_diary_n_valid_nights`. Without a clinical presence flag, the block
+precedes `sleep_diary_n_valid_nights` when present. This changes column order
+only; source-specific columns, values and eligibility rules remain unchanged.
+
 SPT duration is the elapsed interval from each night's `spt_start` to
 `spt_end`, in minutes, including wake time inside that period. Nightly durations
 are calculated before taking the mean or median, using the same eligible

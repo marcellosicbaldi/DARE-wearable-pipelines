@@ -20,6 +20,30 @@ SLEEP_SELECTION_FIELDS = {
     "guider_end_clock_h": "sleep_guider_end_clock_h",
 }
 SELECTED_SLEEP_COLUMNS = ("sleep_source", "sleep_n_valid_nights", *SLEEP_SELECTION_FIELDS.values())
+PRIMARY_SLEEP_METADATA_COLUMNS = (
+    "sleep_time_support_policy", "sleep_missing_max_seconds", "sleep_missing_assume_sleep",
+    "sleep_n_assumed_sleep_nights", "sleep_assumed_sleep_minutes_total",
+)
+
+
+def order_primary_sleep_columns(frame: pd.DataFrame) -> pd.DataFrame:
+    """Place selected sleep and its metadata before the source-specific block.
+
+    Preserve the relative order and values of both the moved and other columns.
+    Exclusion flags and clinical sleep fields are not selected measurements.
+    """
+    primary = set(SELECTED_SLEEP_COLUMNS + PRIMARY_SLEEP_METADATA_COLUMNS)
+    moved = [column for column in frame if column in primary]
+    remaining = [column for column in frame if column not in primary]
+    if not moved:
+        return frame
+    if "has_redcap" in remaining:
+        position = remaining.index("has_redcap") + 1
+    elif "sleep_diary_n_valid_nights" in remaining:
+        position = remaining.index("sleep_diary_n_valid_nights")
+    else:
+        return frame
+    return frame.loc[:, remaining[:position] + moved + remaining[position:]]
 
 
 def add_prioritized_sleep(frame: pd.DataFrame, *, min_valid_nights: int = 3) -> pd.DataFrame:
@@ -65,4 +89,4 @@ def add_prioritized_sleep(frame: pd.DataFrame, *, min_valid_nights: int = 3) -> 
         out[target] = selected
     out["sleep_source"] = source
     out["sleep_n_valid_nights"] = nights
-    return out
+    return order_primary_sleep_columns(out)
