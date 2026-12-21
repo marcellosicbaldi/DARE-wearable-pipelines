@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Handle missing calibrated wrist axes in five-second sleep angles without
+  filling native observations. Audit affected epochs as unknown, preserve exact
+  finite-input behavior, and support verified cohort exports combining immutable
+  parent stages with targeted sleep/HRV recovery outputs.
+
 - Exclude internal unknown recording intervals from sleep wear coverage, union
   them with nonwear without double-counting, and require saved unknown-time
   evidence for aware recordings. Preserve the 85% wear threshold and bounded

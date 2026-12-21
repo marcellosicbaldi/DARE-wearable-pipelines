@@ -4,6 +4,13 @@ import numpy as np
 import pandas as pd
 import polars as pl
 
+SLEEP_SIGNAL_SUPPORT_POLICY = "sleep-finite-angle-support-v1"
+
+
+def finite_acceleration(columns):
+    """True only where every calibrated axis has an observed finite value."""
+    return pl.all_horizontal([pl.col(col).is_finite().fill_null(False) for col in columns])
+
 
 def build_anglez_5s_pl(
     acc_df: pl.DataFrame,
@@ -34,28 +41,50 @@ def build_anglez_5s_pl(
     if df.is_empty():
         raise ValueError("acc_df is empty.")
 
-    return (
-        df.with_columns(
+    valid = df.select(finite_acceleration((x_col, y_col, z_col)).alias("valid")).to_series()
+    incomplete = not valid.all()
+    if incomplete:
+        # Frame rolling medians ignore nulls; expression rolling medians reject
+        # them. Keep missing samples in place, and never output an angle for a
+        # sample without all three axes or for a partially unknown 5-second bin.
+        df = df.with_columns([
+            pl.when(pl.col(col).is_finite()).then(pl.col(col)).otherwise(None).alias(col)
+            for col in (x_col, y_col, z_col)
+        ])
+        rolled = df.rolling(index_column=ts_col, period=rolling_5s, closed="right").agg([
+            pl.col(col).median().alias(name)
+            for col, name in zip((x_col, y_col, z_col), ("x_med_5s", "y_med_5s", "z_med_5s"))
+        ]).with_columns(valid.alias("__observed_axes"))
+    else:
+        # Preserve the established finite-data calculation exactly.
+        rolled = df.with_columns(
             [
                 pl.col(x_col).rolling_median_by(ts_col, window_size=rolling_5s).alias("x_med_5s"),
                 pl.col(y_col).rolling_median_by(ts_col, window_size=rolling_5s).alias("y_med_5s"),
                 pl.col(z_col).rolling_median_by(ts_col, window_size=rolling_5s).alias("z_med_5s"),
             ]
         )
-        .with_columns(
+    angle = rolled.with_columns(
             (
                 (pl.col("z_med_5s") / (pl.col("x_med_5s") ** 2 + pl.col("y_med_5s") ** 2).sqrt())
                 .arctan()
                 * (180.0 / pl.lit(np.pi))
             ).alias("z_angle")
         )
-        .group_by_dynamic(
+    if incomplete:
+        angle = angle.with_columns(pl.when(pl.col("__observed_axes"))
+                                   .then(pl.col("z_angle")).otherwise(None).alias("z_angle"))
+    aggregation = pl.col("z_angle").mean()
+    if incomplete:
+        aggregation = pl.when(pl.col("z_angle").is_null().any()).then(None).otherwise(aggregation)
+    return (
+        angle.group_by_dynamic(
             index_column=ts_col,
             every=resample_5s,
             closed="left",
             label="left",
         )
-        .agg(pl.col("z_angle").mean().alias(angle_col_out))
+        .agg(aggregation.alias(angle_col_out))
         .sort(ts_col)
     )
 

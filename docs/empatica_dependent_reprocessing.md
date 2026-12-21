@@ -113,3 +113,45 @@ output hashes. Earlier run roots cannot be resumed with a different code/policy;
 use the refresh command for completed runs or a new configured root for future
 signal processing. A refresh updates domain tables, not combined gait/clinical
 cohort exports. The final cohort's three-night sleep minimum remains in force.
+
+## Recover isolated sleep failures while preserving the cohort
+
+Missing temperature matches can leave calibrated acceleration axes null even
+when native acceleration is finite. Sleep angles now use a null-safe rolling
+median for these inputs and mark any affected five-second angle epoch unknown.
+No temperature or acceleration values are filled. The established finite-input
+calculation is unchanged. Recording metadata identifies
+`sleep-finite-angle-support-v1` and counts invalid calibrated samples; the saved
+unknown-time audit includes affected angle epochs as well as acquisition gaps.
+The configured bounded missing-time limits and minimum wear rule are unchanged.
+
+Use a new recovery configuration with an explicit selection of failed subjects,
+the same input/diary/tracker/settings, and separate output roots. Run only sleep
+and its dependent HRV stage:
+
+```bash
+python scripts/reprocess_empatica_dependents.py \
+  --config /absolute/path/to/recovery.local.toml --stages sleep hrv --run
+```
+
+After those stages complete, verify the saved parent and recovery results:
+
+```bash
+python scripts/refresh_empatica_recovery.py \
+  --parent-run /absolute/path/to/parent_run \
+  --recovery-run /absolute/path/to/recovery_run \
+  --output-root /absolute/path/to/new_cohort_summaries
+```
+
+Add `--run` to publish the summaries. Recovery must exactly cover the parent's
+missing sleep and HRV completions. Successful parent stages cannot be replaced.
+The command verifies source hashes, settings, acquisition inventory, protocol
+windows and HRV dependencies; it refuses source changes or an existing output
+destination. It retains each source stage's historical signature.
+
+The new directory contains domain exports, provenance and a persistent view of
+the saved source directories via symbolic links. Keep both parent and recovery
+runs available. All heart-rate predictions come from the parent; repaired sleep
+and HRV supply the newly selected sleep windows. The command performs aggregation
+only and does not rerun inference. Source files are read, never edited or copied
+over. Final cohort minimum-observation rules still apply.

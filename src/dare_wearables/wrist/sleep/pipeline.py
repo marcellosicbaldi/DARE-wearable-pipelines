@@ -508,6 +508,9 @@ def run_sleep_pipeline_gp_from_preprocessed(calibrated_df: pl.DataFrame,
                       pd.DatetimeIndex(calibrated_df["time"].to_list()))
     inferred_frequency = (1e9 / np.median(np.diff(observed_index.asi8)) if len(observed_index) > 1 else 64.)
     unknown_support = observation_gaps(observed_index, frequency=info.get("accel_freq_hz", inferred_frequency))
+    from .time_support import include_invalid_acceleration
+    from .angle_utils import SLEEP_SIGNAL_SUPPORT_POLICY
+    unknown_support = include_invalid_acceleration(unknown_support, calibrated_df)
     nonwear_pl = pl.from_pandas(nonwear_df) if isinstance(nonwear_df, pd.DataFrame) and not nonwear_df.empty else None
 
     validate_algorithm(sleep_wake_algorithm)
@@ -662,6 +665,8 @@ def run_sleep_pipeline_gp_from_preprocessed(calibrated_df: pl.DataFrame,
     info["guider_policy"] = guider_policy
     info["time_policy"] = TIME_POLICY
     info["sleep_time_support_policy"] = SLEEP_TIME_SUPPORT_POLICY
+    info["sleep_signal_support_policy"] = SLEEP_SIGNAL_SUPPORT_POLICY
+    info["sleep_invalid_calibrated_samples"] = int(unknown_support.attrs.get("invalid_calibrated_samples", 0))
     info["sleep_missing_max_seconds"] = missing_time_options.max_seconds
     info["sleep_missing_max_fraction"] = missing_time_options.max_fraction
     if save_folder is not None:

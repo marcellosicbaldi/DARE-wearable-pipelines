@@ -72,6 +72,28 @@ def _duration(intervals):
     return sum((right.value-left.value for left, right in intervals), 0)
 
 
+def include_invalid_acceleration(unknown, calibrated, *, ts_col="time",
+                                 columns=("x_cal", "y_cal", "z_cal")):
+    """Add whole unknown angle epochs without filling calibrated observations.
+
+    The angle builder marks a 5-second bin unknown if any native sample lacks a
+    finite calibrated axis. Include the same support in sleep summaries/wear QC.
+    Raw acquisition gaps retain their existing audit when all axes are finite.
+    """
+    from .angle_utils import finite_acceleration
+    bad = calibrated.filter(~finite_acceleration(columns)).get_column(ts_col)
+    if bad.is_empty():
+        return unknown
+    starts = utc_index(bad.to_list(), role="invalid calibrated acceleration").floor("5s").unique().sort_values()
+    intervals = [(start, start + pd.Timedelta(seconds=5)) for start in starts]
+    result = pd.DataFrame([
+        {"start": left, "end": right, "reason": "unobserved_acquisition_or_invalid_calibrated_angle"}
+        for left, right in _union([*_intervals(unknown), *intervals])
+    ], columns=["start", "end", "reason"])
+    result.attrs["invalid_calibrated_samples"] = len(bad)
+    return result
+
+
 def apply_sleep_time_support(table, unknown, *, sleep_bouts=None, scored_epochs=None, options=None):
     """Keep bounded partial estimates; exclude missing seconds from sleep/wake.
 
