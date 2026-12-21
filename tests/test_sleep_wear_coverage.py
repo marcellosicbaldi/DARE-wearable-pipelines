@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from dare_wearables.aggregation.minimum_data import apply_minimum_observations
-from dare_wearables.aggregation.sleep import assess_sleep_wear, assess_subject_sleep_wear
+from dare_wearables.aggregation.sleep import SLEEP_WEAR_POLICY, assess_sleep_wear, assess_subject_sleep_wear
 from fallspredict_gp_pipeline.aggregation.sleep import aggregate_sleep, write_sleep_exports
 
 
@@ -82,6 +82,105 @@ class SleepWearCoverageTests(unittest.TestCase):
                 self.assess(min_wear_fraction=fraction)
         with self.assertRaisesRegex(ValueError, "wear_window"):
             self.assess(wear_window="other")
+
+    def assess_utc(self, *, unknown=(), **kwargs):
+        return self.assess(
+            start="2024-01-01 22:00Z", end="2024-01-02 06:00Z",
+            recording_start="2024-01-01 00:00Z", recording_end="2024-01-03 00:00Z",
+            unknown_df=pd.DataFrame(unknown, columns=["start", "end"]), **kwargs,
+        )
+
+    def test_internal_unknown_time_is_not_wear_even_outside_the_surviving_spt(self):
+        row = self.assess_utc(
+            unknown=[("2024-01-02 02:00Z", "2024-01-02 06:00Z")],
+            spt_start="2024-01-01 22:00Z", spt_end="2024-01-02 02:00Z",
+        )
+        self.assertEqual(row.guider_internal_unknown_minutes, 240)
+        self.assertEqual(row.guider_unobserved_minutes, 240)
+        self.assertEqual(row.guider_observed_minutes, 240)
+        self.assertEqual(row.guider_nonwear_minutes, 0)
+        self.assertEqual(row.guider_wear_fraction, .5)
+        self.assertEqual(row.spt_wear_fraction, 1)
+        self.assertFalse(row.sleep_wear_valid)
+        self.assertEqual(row.sleep_wear_policy, SLEEP_WEAR_POLICY)
+
+    def test_unknown_nonwear_overlap_has_one_owner_and_no_double_subtraction(self):
+        row = self.assess_utc(
+            unknown=[("2024-01-01 21:00Z", "2024-01-01 22:30Z"),
+                     ("2024-01-01 22:15Z", "2024-01-01 23:00Z")],
+            nonwear=[("2024-01-01 22:30Z", "2024-01-01 23:30Z")],
+        )
+        self.assertEqual(row.guider_unobserved_minutes, 60)
+        self.assertEqual(row.guider_nonwear_minutes, 30)
+        self.assertEqual(row.guider_wear_minutes, 390)
+        self.assertEqual(row.guider_wear_fraction, 390 / 480)
+        self.assertEqual(row.guider_wear_minutes + row.guider_nonwear_minutes
+                         + row.guider_unobserved_minutes, 480)
+
+    def test_edges_and_internal_unknown_intervals_are_clipped_before_union(self):
+        row = self.assess(
+            start="2024-01-01 22:00Z", end="2024-01-02 06:00Z",
+            recording_start="2024-01-02 00:00Z", recording_end="2024-01-02 05:00Z",
+            unknown_df=pd.DataFrame({"start": ["2024-01-01 23:00Z"], "end": ["2024-01-02 01:00Z"]}),
+            nonwear=[("2024-01-02 00:30Z", "2024-01-02 01:30Z")],
+        )
+        self.assertEqual(row.guider_recording_edge_unobserved_minutes, 180)
+        self.assertEqual(row.guider_internal_unknown_minutes, 60)
+        self.assertEqual(row.guider_unobserved_minutes, 240)
+        self.assertEqual(row.guider_nonwear_minutes, 30)
+        self.assertEqual(row.guider_wear_minutes, 210)
+
+    def test_unknown_85_percent_boundary_preserves_nanosecond_precision(self):
+        end = pd.Timestamp("2024-01-01 23:12Z")
+        for extra, expected in [(pd.Timedelta(0), True), (pd.Timedelta(1, "ns"), False)]:
+            with self.subTest(extra=extra):
+                row = self.assess_utc(unknown=[(pd.Timestamp("2024-01-01 22:00Z"), end + extra)])
+                self.assertEqual(bool(row.sleep_wear_valid), expected)
+
+    def test_dst_elapsed_windows_and_both_autumn_occurrences_remain_distinct(self):
+        for start, end, hours, unknown, missing in [
+            ("2025-03-30 00:00+01:00", "2025-03-31 00:00+02:00", 23,
+             [("2025-03-30 01:30+01:00", "2025-03-30 03:30+02:00")], 60),
+            ("2025-10-26 00:00+02:00", "2025-10-27 00:00+01:00", 25,
+             [("2025-10-26 02:10+02:00", "2025-10-26 02:20+02:00"),
+              ("2025-10-26 02:10+01:00", "2025-10-26 02:20+01:00")], 20),
+        ]:
+            with self.subTest(start=start):
+                row = self.assess(start=start, end=end, recording_start=start, recording_end=end,
+                                  unknown_df=pd.DataFrame(unknown, columns=["start", "end"]))
+                self.assertEqual(row.guider_unobserved_minutes, missing)
+                self.assertEqual(row.guider_observed_minutes, hours * 60 - missing)
+                self.assertAlmostEqual(row.guider_wear_fraction, 1 - missing / (hours * 60))
+
+    def test_aware_coverage_requires_explicit_audit_and_rejects_mixed_clocks(self):
+        with self.assertRaisesRegex(ValueError, "unknown-time evidence"):
+            self.assess(start="2024-01-01 22:00Z", end="2024-01-02 06:00Z",
+                        recording_start="2024-01-01 00:00Z", recording_end="2024-01-03 00:00Z")
+        with self.assertRaisesRegex(ValueError, "naive and aware"):
+            self.assess_utc(unknown=[("2024-01-01 22:00", "2024-01-01 23:00")])
+        with self.assertRaisesRegex(ValueError, "invalid unknown-time"):
+            self.assess_utc(unknown=[("2024-01-02 01:00Z", "2024-01-01 23:00Z")])
+        self.assertTrue(self.assess_utc().sleep_wear_valid)
+        self.assertEqual(self.assess().sleep_wear_policy, "sleep-wear-legacy-span-v1")
+
+    def test_saved_utc_recordings_require_unknown_time_evidence(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = self.write_recording(Path(temp))
+            for name, columns in [("sleep_output_all_guiders.csv", ["guider_start", "guider_end", "spt_start", "spt_end"]),
+                                  ("sleep_nonwear_windows.csv", ["start", "end"]),
+                                  ("recording_info.csv", ["start_time", "end_time"])]:
+                frame = pd.read_csv(folder / name)
+                for column in columns:
+                    frame[column] = pd.to_datetime(frame[column]).dt.tz_localize("UTC")
+                if name == "recording_info.csv":
+                    frame["time_policy"] = "utc-acquisition-v1"
+                frame.to_csv(folder / name, index=False)
+            with self.assertRaisesRegex(FileNotFoundError, "sleep_unknown_time"):
+                assess_subject_sleep_wear(folder)
+            pd.DataFrame(columns=["start", "end"]).to_csv(folder / "sleep_unknown_time.csv", index=False)
+            rows = assess_subject_sleep_wear(folder)
+            self.assertTrue(rows.sleep_wear_policy.eq(SLEEP_WEAR_POLICY).all())
+            self.assertEqual(int(rows.sleep_wear_valid.sum()), 5)
 
     def write_recording(self, root):
         folder = root / "900001/T0/Empatica/sleep_circadian"

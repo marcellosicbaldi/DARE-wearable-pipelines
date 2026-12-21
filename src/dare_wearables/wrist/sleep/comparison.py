@@ -1,5 +1,6 @@
 """User-run GP/Empatica T0 comparison, isolated from production outputs."""
 from dataclasses import asdict, dataclass, field
+from dare_wearables.wrist.sleep.time_support import SleepMissingTimeOptions, SLEEP_TIME_SUPPORT_POLICY
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -9,7 +10,7 @@ import uuid
 import numpy as np
 import pandas as pd
 
-from dare_wearables.aggregation.sleep import assess_sleep_wear
+from dare_wearables.aggregation.sleep import SLEEP_WEAR_POLICY, assess_sleep_wear
 from dare_wearables.wrist.circadian.empatica import preprocess_empatica_recording
 from .classifier import SleepNetOptions
 from .pipeline import run_sleep_pipeline_gp_from_preprocessed
@@ -42,6 +43,7 @@ class ComparisonConfig:
     min_valid_nights: int = 3
     guider_policy: str = "all"
     sleepnet: SleepNetOptions = field(default_factory=SleepNetOptions)
+    missing_time: SleepMissingTimeOptions = field(default_factory=SleepMissingTimeOptions)
 
     def __post_init__(self):
         if self.visit != "T0" or self.sensor != "Empatica":
@@ -60,6 +62,7 @@ class ComparisonConfig:
                     raise ValueError(f"{name} must be absolute.")
                 object.__setattr__(self, name, path.resolve())
         object.__setattr__(self, "sleepnet", SleepNetOptions.from_mapping(self.sleepnet))
+        object.__setattr__(self, "missing_time", SleepMissingTimeOptions.from_mapping(self.missing_time))
         object.__setattr__(self, "participant_ids", tuple(str(v) for v in self.participant_ids))
 
     @classmethod
@@ -116,6 +119,8 @@ def create_run(config, resume_dir=None):
             raise FileNotFoundError(path)
     from dare_wearables.common.time import TIME_POLICY
     manifest = dict(configuration=asdict(config), code_sha256=_code_hash(), time_policy=TIME_POLICY,
+                    sleep_time_support_policy=SLEEP_TIME_SUPPORT_POLICY,
+                    sleep_wear_policy=SLEEP_WEAR_POLICY,
                     sleepnet_inference_window="vh2015_spt", sleepnet_inference_padding_minutes=0,
                     sleepnet_metrics_basis="scored_epochs",
                     shared_inputs=_input_identity([config.diary_csv_path, config.lb_tib_csv_path, config.recruitment_tracker_path]),
@@ -151,6 +156,7 @@ def _nightly(result, config, participant):
         return pd.DataFrame(columns=KEYS + ["eligible"] + METRICS)
     info = result["info"]
     table = assess_sleep_wear(table, result["nonwear_df"],
+                             unknown_df=result.get("unknown_support_df"),
                              recording_start=pd.Timestamp(info["start_time"]),
                              recording_end=pd.Timestamp(info["end_time"]) + pd.Timedelta(seconds=1 / info["accel_freq_hz"]),
                              min_wear_fraction=config.min_wear_fraction, wear_window=config.wear_window)
@@ -203,8 +209,11 @@ def recompute_saved_subject_metrics(run_dir, participant):
         result["guider_source"], result["sleep_wake_algorithm"] = source, "sleepnet"
         tables.append(result)
     info = pd.read_csv(folder / "sleepnet/recording_info.csv").iloc[0].to_dict()
+    unknown_path = folder / "sleepnet/sleep_unknown_time.csv"
     sn = _nightly(dict(sleep_output_all_df=pd.concat(tables, ignore_index=True),
-                      nonwear_df=nonwear, info=info), config, participant)
+                      nonwear_df=nonwear, info=info,
+                      unknown_support_df=pd.read_csv(unknown_path) if unknown_path.is_file() else None),
+                  config, participant)
     vh = pd.read_csv(folder / "vh2015_nightly.csv", dtype={"participant": str})
     return dict(nightly=pd.concat([vh.assign(algorithm="vh2015"), sn.assign(algorithm="sleepnet")], ignore_index=True),
                 paired=pair_nights(vh, sn),
@@ -242,6 +251,7 @@ def run_comparison(config, run_dir, participants=None):
                             visit=config.visit, timezone=config.timezone, diary_csv_path=config.diary_csv_path,
                             lb_tib_csv_path=config.lb_tib_csv_path, sleep_wake_algorithm=algorithm,
                             guider_policy=config.guider_policy,
+                            missing_time_options=config.missing_time,
                             sleepnet_options=config.sleepnet, sleepnet_session=session,
                             return_epoch_outputs=True, save_folder=folder / algorithm)
                         _nightly(result, config, row.participant).to_csv(folder / f"{algorithm}_nightly.csv", index=False)

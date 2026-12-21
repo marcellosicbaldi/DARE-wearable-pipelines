@@ -235,12 +235,16 @@ def run_acc_sqa_pipeline(config: HRVConfig, *, participant: str, visit: str):
         nights = nights.copy()
         for column in ("spt_start", "spt_end"):
             nights[column] = nights[column].map(lambda t: timestamp_in_timezone(t, config.timezone))
+        from dare_wearables.wrist.data_io.recording_window import recording_window, clip_signal, clip_intervals, save_window
+        window = recording_window(files["acc"], config.recruitment_tracker_path, subject=participant, visit=visit)
+        nights = clip_intervals(nights, window)
         implementations = [Path(__file__), Path(legacy.__file__), Path(__file__).with_name("sqa.py"),
                            *[Path(__file__).with_name(name + ".py") for name in
                              ("kubios", "ppg_beat_detection", "detect_acc_bursts", "compute_acc_metrics",
                               "quiet_periods", "heart_rate_fragmentation", "io", "config")],
                            Path(__file__).parents[2] / "common/recording.py",
-                           Path(__file__).parents[2] / "common/output_state.py"]
+                           Path(__file__).parents[2] / "common/output_state.py",
+                           Path(__file__).parents[1] / "data_io/recording_window.py"]
         versions = {}
         for package in ("numpy", "pandas", "scipy", "neurokit2", "torch"):
             try:
@@ -250,14 +254,18 @@ def run_acc_sqa_pipeline(config: HRVConfig, *, participant: str, visit: str):
         parameters = {"config": {k: v for k, v in asdict(config).items() if k != "skip_existing"},
                       "participant": participant, "visit": visit, "frozen": FROZEN, "versions": versions,
                       "code_sha256": {p.name: sha256(p) for p in implementations},
-                      "selected_nights": nights.to_json(date_format="iso")}
-        inputs = [files["ppg"], files["acc"], source]
+                      "selected_nights": nights.to_json(date_format="iso"),
+                      "recording_window": window.to_dict() if window else None}
+        inputs = [files["ppg"], files["acc"], source, config.recruitment_tracker_path]
+        if window:
+            run.outputs.append(output / "recording_window.json")
         key = signature(parameters, inputs)
         if config.skip_existing and run.reusable(key):
             return {**result, "status": "skipped", "reason": "HRV already computed"}
         run.clear()
-        ppg = in_timezone(legacy.load_ppg(files["ppg"]), config.timezone)
-        acc = in_timezone(legacy.load_acc(files["acc"]), config.timezone)
+        ppg = clip_signal(in_timezone(legacy.load_ppg(files["ppg"]), config.timezone), window)
+        acc = clip_signal(in_timezone(legacy.load_acc(files["acc"]), config.timezone), window)
+        save_window(output, window)
         if "ppg" not in ppg or acc.shape[1] != 3:
             raise ValueError("HRV requires a ppg column and three accelerometer axes.")
         # Removing nonfinite samples preserves timestamp holes for the shared splitter.

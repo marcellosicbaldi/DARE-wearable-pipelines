@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+- Add `gp-assemble-dataset` for verified GP-only T0 assembly from saved wrist,
+  gait and clinical outputs. Keep mean/median alternatives, missing domains,
+  sleep assumptions, gait support and immutable source provenance explicit;
+  publish atomically to a new versioned root without inference.
+
+- Handle missing calibrated wrist axes in five-second sleep angles without
+  filling native observations. Audit affected epochs as unknown, preserve exact
+  finite-input behavior, and support verified cohort exports combining immutable
+  parent stages with targeted sleep/HRV recovery outputs.
+
+- Exclude internal unknown recording intervals from sleep wear coverage, union
+  them with nonwear without double-counting, and require saved unknown-time
+  evidence for aware recordings. Preserve the 85% wear threshold and bounded
+  sleep missing-time policy. Find Empatica sleep/activity exports through their
+  sensor directory, hash aggregate outputs, and provide a verified summary-only
+  refresh into a new directory without repeating signal processing or inference.
+
+- Assume unknown time within an existing SPT is sleep when its cumulative
+  duration is at most one hour, without a percentage cutoff. Record this study
+  assumption as `sleep-bounded-unknown-v4`, retain observed-only durations and
+  bounds, and export assumed-sleep amounts separately. Keep masking for larger
+  gaps and support isolated saved-summary refreshes. Apply the shared rule to
+  VH2015 and SleepNet without changing labels, wear, boundaries or acquisition time.
+
+- Split BeliefPPG input at native ACC/PPG re-anchors instead of rejecting an
+  otherwise valid recording. Match spectral feature counts by trimming only
+  unmatched tails, preserve UTC prediction instants, and record portion support
+  and trimming in verified timing audits. Invalidate previous HR caches.
+
+- Apply one tracker-based Empatica analysis window to ACC, PPG and temperature
+  before calibration or signal processing: the first UTC acquisition sample
+  after Rome midnight on the recording date, followed by 168 elapsed hours.
+  Share bounds across sleep, circadian, HR, HRV and optional sleep models;
+  retain native gaps, audit bounds and invalidate incompatible cached results.
+
 - Route production gait through the pinned official MobGap pipeline with Ionescu
   detection and trust_gravity in a separate environment. Preserve calibrated
   sensor axes for gait and keep episode correction on the posture/TIB path.

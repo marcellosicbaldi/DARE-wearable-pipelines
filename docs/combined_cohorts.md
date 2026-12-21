@@ -1,5 +1,9 @@
 # Combined DARE-FALLSPREDICT GP and DARE-FALLSPREDICT dataset
 
+For a GP-only dataset from verified wrist summaries and a completed lower-back
+run, use [GP dataset assembly](gp_dataset_assembly.md). It retains HR/HRV,
+rebuilds gait support from saved tables and publishes a new versioned snapshot.
+
 `gp-aggregate-cohorts` is the final local assembly step. It reads the completed
 sensor exports from each site, processes each site's clinical data with its own
 FRAT-up files, applies the specified visual exclusions, minimum-data masks and column removals, and

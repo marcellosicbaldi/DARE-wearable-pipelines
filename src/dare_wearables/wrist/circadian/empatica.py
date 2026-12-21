@@ -81,26 +81,9 @@ def load_empatica_recording(acc_parquet_path: str | Path,
     subject = acc_parquet_path.parent.parent.parent.name
     acc_df = read_signal_parquet(acc_parquet_path, engine=parquet_engine)
     temp_df = read_signal_parquet(temp_parquet_path, engine=parquet_engine)
-    if recruitment_tracker_path is not None:
-        recruitment_tracker = pd.read_excel(
-            recruitment_tracker_path,
-            sheet_name="Recruitment",
-            skiprows=1,
-        )
-
-        if visit == "T0":
-            start_date = recruitment_tracker[
-                recruitment_tracker["codice pseudo partecipante"] == int(subject)
-            ]["Data T0 reale"].iloc[0]
-        elif visit == "T1":
-            start_date = recruitment_tracker[
-                recruitment_tracker["codice pseudo partecipante"] == int(subject)
-            ]["Data T1 reale"].iloc[0]
-        else:
-            start_date = None
-
-        if start_date is not None:
-            acc_df = acc_df[acc_df.index >= instant(start_date, naive_zone="Europe/Rome", role="recruitment date")]
+    from dare_wearables.wrist.data_io.recording_window import recording_window, clip_signal
+    window = recording_window(acc_parquet_path, recruitment_tracker_path, subject=subject, visit=visit)
+    acc_df, temp_df = clip_signal(acc_df, window), clip_signal(temp_df, window)
 
     if not isinstance(acc_df.index, pd.DatetimeIndex):
         raise TypeError("acc.parquet must have a DatetimeIndex.")
@@ -171,6 +154,7 @@ def load_empatica_recording(acc_parquet_path: str | Path,
         "device": "Empatica EmbracePlus",
         "time_policy": TIME_POLICY,
         "time_basis": "UTC acquisition instants",
+        "recording_window": window.to_dict() if window is not None else None,
         "accel_freq_hz": float(accel_freq_hz),
         "temperature_freq_hz": float(temperature_freq_hz),
         "acc_parquet_path": str(acc_parquet_path),

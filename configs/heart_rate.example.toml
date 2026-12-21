@@ -3,6 +3,8 @@
 # DARE-FALLSPREDICT GP data paths must be absolute (a leading ~ is expanded).
 
 [heart_rate]
+# Set the same tracker for all wrist stages to enable the shared 168-hour window.
+# recruitment_tracker_path = "~/dare-data/recruitment_tracker/recruitment_tracker.xlsx"
 input_root = "~/dare-data/silver"
 output_root = "~/dare-data/silver"
 participant = "900001"

@@ -19,6 +19,11 @@ min_valid_nights = 3
 # "all" keeps separate guider scenarios; the cohort notebook selects diary/HDCZA fallback.
 guider_policy = "diary_then_hdcza"
 
+[sleepnet_comparison.missing_time]
+# Duration-only study policy; remove max_fraction from older configurations.
+max_seconds = 3600.0
+assume_missing_sleep = true
+
 [sleepnet_comparison.sleepnet]
 inference_python = "~/miniconda3/envs/sleepnet/bin/python"
 source_repo = "~/research/DREAMT/SleepNet/SleepNet/vendor/asleep-0.4.18"

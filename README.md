@@ -610,6 +610,17 @@ See [combined cohort assembly](docs/combined_cohorts.md),
 [clinical data processing](docs/redcap_processing.md), and
 [aggregation thresholds](docs/aggregation_thresholds_and_nonwear.md).
 
+For GP-only assembly from verified completed wrist and lower-back runs:
+
+```bash
+gp-assemble-dataset --config configs/gp_assembly.local.toml
+gp-assemble-dataset --config configs/gp_assembly.local.toml --run
+```
+
+The first command verifies and plans; `--run` publishes to a new versioned root.
+See [GP saved-dataset assembly](docs/gp_dataset_assembly.md) for private settings,
+source verification, eligibility rules and release provenance.
+
 ## Checks
 
 ```bash
@@ -653,3 +664,9 @@ to reviewed code, prose and synthetic examples.
 This project is licensed under the [MIT License](LICENSE).
 Third-party code retains its original notices; see
 [third-party notices and provenance](THIRD_PARTY_NOTICES.md) and `licenses/`.
+
+## Empatica protocol window
+
+The shared [tracker-based recording window](docs/empatica_recording_window.md)
+keeps 168 elapsed hours from the first acquisition sample after the tracker
+recording-day cutoff, consistently across wrist analysis streams.

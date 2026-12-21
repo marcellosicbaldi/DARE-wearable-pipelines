@@ -78,6 +78,7 @@ gp-aggregate-activity-intensity = "fallspredict_gp_pipeline.aggregation.activity
 gp-aggregate-all = "fallspredict_gp_pipeline.aggregation.overall:main"
 gp-aggregate-redcap = "fallspredict_gp_pipeline.aggregation.redcap:main"
 gp-aggregate-cohorts = "fallspredict_gp_pipeline.aggregation.cohorts:main"
+gp-assemble-dataset = "fallspredict_gp_pipeline.aggregation.gp_dataset:main"
 ravenna-aggregate-sleep = "fallspredict_pipeline.aggregation.sleep:main"
 ravenna-aggregate-gait = "fallspredict_pipeline.aggregation.gait:main"
 ravenna-aggregate-activity-intensity = "fallspredict_pipeline.aggregation.activity_intensity:main"

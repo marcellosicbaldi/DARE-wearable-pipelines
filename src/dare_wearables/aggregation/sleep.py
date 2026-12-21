@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 from pathlib import Path
 from typing import Literal
@@ -11,6 +12,7 @@ from dare_wearables.common.time import parse_times, LOCAL_ZONE
 
 
 DEFAULT_VISIT = "T0"
+SLEEP_WEAR_POLICY = "sleep-wear-observed-support-v2"
 
 AGGREGATION_METHODS = ("mean", "median")
 AggregationMethod = Literal["mean", "median"]
@@ -222,62 +224,110 @@ def assess_sleep_wear(
     *,
     recording_start: pd.Timestamp,
     recording_end: pd.Timestamp,
+    unknown_df: pd.DataFrame | None = None,
     min_wear_fraction: float = 0.85,
     wear_window: WearWindow = "guider",
 ) -> pd.DataFrame:
-    """Assess candidate nights using observed coverage minus unioned nonwear.
+    """Assess candidate nights using observed coverage minus known nonwear.
 
     Report both denominators. Guider coverage avoids retaining a short SPT
     fragment after nonwear has removed most of the intended sleep window.
-    Time outside the saved recording span supplies no wear evidence.
+    Internal unknown intervals and time outside the saved recording span supply
+    no wear evidence. Unknown/nonwear intersections are counted only as unknown.
+    Aware recordings require an explicit (possibly empty) unknown-time audit.
+    Naive historical inputs retain their earlier span-only policy when no audit
+    exists; this does not establish their absolute time basis.
     """
     _validate_wear_rule(min_wear_fraction, wear_window)
     required = {"guider_start", "guider_end", "spt_start", "spt_end"}
     if missing := required.difference(sleep_df):
         raise ValueError(f"Sleep wear QC requires columns: {sorted(missing)}")
-    if not {"start", "end"}.issubset(nonwear_df):
-        raise ValueError("Sleep wear QC requires nonwear start/end columns; unknown nonwear is not zero.")
     recording_start, recording_end = pd.Timestamp(recording_start), pd.Timestamp(recording_end)
-    if pd.isna(recording_start) or pd.isna(recording_end) or recording_end <= recording_start:
+    if pd.isna(recording_start) or pd.isna(recording_end):
         raise ValueError("Sleep wear QC requires a valid recording start/end span.")
+    aware = recording_start.tzinfo is not None
+    if aware != (recording_end.tzinfo is not None):
+        raise ValueError("Sleep wear QC cannot mix naive and aware recording bounds.")
+    if recording_end <= recording_start:
+        raise ValueError("Sleep wear QC requires a valid recording start/end span.")
+    if aware and unknown_df is None:
+        raise ValueError("Aware sleep wear QC requires explicit unknown-time evidence.")
 
-    intervals = []
-    for row in nonwear_df.itertuples(index=False):
-        start, end = pd.Timestamp(row.start), pd.Timestamp(row.end)
-        if pd.isna(start) or pd.isna(end) or end <= start:
-            raise ValueError("Sleep wear QC found an invalid nonwear interval.")
-        intervals.append((start, end))
-    merged = []
-    for start, end in sorted(intervals):
-        if merged and start <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
-        else:
-            merged.append((start, end))
+    def timestamp(value, *, coerce=False):
+        try:
+            parsed = pd.Timestamp(value)
+        except (ValueError, TypeError):
+            if coerce:
+                return pd.NaT
+            raise
+        if pd.isna(parsed):
+            return pd.NaT
+        if aware != (parsed.tzinfo is not None):
+            raise ValueError("Sleep wear QC cannot mix naive and aware timestamps.")
+        return parsed.tz_convert("UTC") if aware else parsed
+
+    def merge(intervals):
+        merged = []
+        for start, end in sorted(intervals):
+            if merged and start <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+            else:
+                merged.append((start, end))
+        return merged
+
+    def evidence(frame, name):
+        if not {"start", "end"}.issubset(frame):
+            raise ValueError(f"Sleep wear QC requires {name} start/end columns.")
+        intervals = []
+        for row in frame.itertuples(index=False):
+            try:
+                start, end = timestamp(row.start), timestamp(row.end)
+            except (TypeError, ValueError) as error:
+                raise ValueError(f"Sleep wear QC found an invalid {name} interval: {error}") from error
+            if pd.isna(start) or pd.isna(end) or end <= start:
+                raise ValueError(f"Sleep wear QC found an invalid {name} interval.")
+            intervals.append((start, end))
+        return merge(intervals)
+
+    nonwear = evidence(nonwear_df, "nonwear")
+    unknown = evidence(unknown_df, "unknown-time") if unknown_df is not None else []
+    unavailable = merge(nonwear + unknown)
+
+    def intersection_ns(intervals, start, end):
+        if end <= start:
+            return 0
+        return sum(max(0, (min(right, end) - max(left, start)).value)
+                   for left, right in intervals)
 
     out = sleep_df.copy()
     for window in ("guider", "spt"):
-        fractions, nonwear_minutes, unobserved_minutes = [], [], []
+        values = {name: [] for name in (
+            "wear_fraction", "wear_minutes", "nonwear_minutes", "unobserved_minutes",
+            "internal_unknown_minutes", "recording_edge_unobserved_minutes", "observed_minutes",
+        )}
         for row in out.itertuples(index=False):
-            start = pd.to_datetime(getattr(row, f"{window}_start"), errors="coerce")
-            end = pd.to_datetime(getattr(row, f"{window}_end"), errors="coerce")
+            start = timestamp(getattr(row, f"{window}_start"), coerce=True)
+            end = timestamp(getattr(row, f"{window}_end"), coerce=True)
             if pd.isna(start) or pd.isna(end) or end <= start:
-                fractions.append(np.nan)
-                nonwear_minutes.append(np.nan)
-                unobserved_minutes.append(np.nan)
+                for column in values.values():
+                    column.append(np.nan)
                 continue
-            duration_s = (end - start).total_seconds()
+            duration_ns = (end - start).value
             observed_start, observed_end = max(start, recording_start), min(end, recording_end)
-            observed_s = max(0.0, (observed_end - observed_start).total_seconds())
-            nonwear_s = sum(
-                max(0.0, (min(nw_end, observed_end) - max(nw_start, observed_start)).total_seconds())
-                for nw_start, nw_end in merged
-            ) if observed_s else 0.0
-            fractions.append(max(0.0, min(1.0, (observed_s - nonwear_s) / duration_s)))
-            nonwear_minutes.append(nonwear_s / 60.0)
-            unobserved_minutes.append((duration_s - observed_s) / 60.0)
-        out[f"{window}_wear_fraction"] = fractions
-        out[f"{window}_nonwear_minutes"] = nonwear_minutes
-        out[f"{window}_unobserved_minutes"] = unobserved_minutes
+            span_ns = max(0, (observed_end - observed_start).value)
+            unknown_ns = intersection_ns(unknown, observed_start, observed_end)
+            unavailable_ns = intersection_ns(unavailable, observed_start, observed_end)
+            nonwear_ns = unavailable_ns - unknown_ns
+            wear_ns = span_ns - unavailable_ns
+            values["wear_fraction"].append(wear_ns / duration_ns)
+            values["wear_minutes"].append(wear_ns / 60e9)
+            values["nonwear_minutes"].append(nonwear_ns / 60e9)
+            values["unobserved_minutes"].append((duration_ns - span_ns + unknown_ns) / 60e9)
+            values["internal_unknown_minutes"].append(unknown_ns / 60e9)
+            values["recording_edge_unobserved_minutes"].append((duration_ns - span_ns) / 60e9)
+            values["observed_minutes"].append((span_ns - unknown_ns) / 60e9)
+        for name, column in values.items():
+            out[f"{window}_{name}"] = column
     fraction = out[f"{wear_window}_wear_fraction"]
     # Both valid bounds are necessary even when only one window supplies the denominator.
     valid_bounds = out[["guider_wear_fraction", "spt_wear_fraction"]].notna().all(axis=1)
@@ -288,6 +338,8 @@ def assess_sleep_wear(
     )
     out["sleep_wear_window"] = wear_window
     out["sleep_min_wear_fraction"] = min_wear_fraction
+    out["sleep_wear_policy"] = SLEEP_WEAR_POLICY if unknown_df is not None else "sleep-wear-legacy-span-v1"
+    out["sleep_unknown_time_evidence"] = "audited_intervals" if unknown_df is not None else "legacy_span_only"
     return out
 
 
@@ -307,7 +359,17 @@ def assess_subject_sleep_wear(
     info = pd.read_csv(info_path)
     if len(info) != 1 or not {"start_time", "end_time"}.issubset(info):
         raise ValueError(f"{info_path}: sleep wear QC requires one recording start/end row.")
+    recording_start = pd.Timestamp(info.iloc[0]["start_time"])
     recording_end = pd.Timestamp(info.iloc[0]["end_time"])
+    if info.iloc[0].get("time_policy") == "utc-acquisition-v1" and (
+            recording_start.tzinfo is None or recording_end.tzinfo is None):
+        raise ValueError(f"{info_path}: UTC acquisition policy requires aware recording bounds.")
+    unknown_path = sleep_dir / "sleep_unknown_time.csv"
+    requires_audit = (recording_start.tzinfo is not None or recording_end.tzinfo is not None
+                      or info.iloc[0].get("time_policy") == "utc-acquisition-v1")
+    if requires_audit and not unknown_path.is_file():
+        raise FileNotFoundError(f"Sleep wear QC requires {unknown_path}; unknown recording time is not wear.")
+    unknown = pd.read_csv(unknown_path) if unknown_path.is_file() else None
     # The final sample supplies support through one sampling period after its timestamp.
     if "accel_freq_hz" in info:
         frequency = pd.to_numeric(info.iloc[0]["accel_freq_hz"], errors="coerce")
@@ -316,7 +378,7 @@ def assess_subject_sleep_wear(
         recording_end += pd.Timedelta(seconds=1 / frequency)
     return assess_sleep_wear(
         candidates, pd.read_csv(nonwear_path),
-        recording_start=pd.Timestamp(info.iloc[0]["start_time"]), recording_end=recording_end,
+        recording_start=recording_start, recording_end=recording_end, unknown_df=unknown,
         min_wear_fraction=min_wear_fraction, wear_window=wear_window,
     )
 
@@ -455,6 +517,38 @@ def aggregate_sleep(
     return pd.DataFrame(rows).reindex(columns=_output_columns()).sort_values("subject").reset_index(drop=True)
 
 
+def sleep_assumption_summary(audit: pd.DataFrame) -> pd.DataFrame:
+    """Keep assumed and observed sleep distinct over the same wear-valid nights."""
+    columns = ["subject", "visit", "guider_source", "n_wear_valid_nights", "n_assumed_sleep_nights",
+               "assumed_sleep_minutes_total", "unknown_minutes_total", "observed_tst_mean_min",
+               "observed_tst_median_min", "observed_waso_mean_min", "observed_waso_median_min",
+               "assumption_metadata_available", "sleep_time_support_policies"]
+    if audit.empty:
+        return pd.DataFrame(columns=columns)
+    rows = []
+    for keys, group in audit.groupby(["subject", "visit", "guider_source"], dropna=False, sort=True):
+        valid = group.loc[_is_true(group.sleep_wear_valid)]
+        available = {"assumed_sleep_seconds", "sleep_point_estimate_basis", "observed_tst",
+                     "observed_wake"}.issubset(group)
+        row = dict(zip(columns[:3], keys))
+        row.update(n_wear_valid_nights=len(valid), assumption_metadata_available=available,
+                   sleep_time_support_policies=";".join(sorted(group.get(
+                       "sleep_time_support_policy", pd.Series(dtype=str)).dropna().astype(str).unique())))
+        row.update({name: np.nan for name in columns[4:11]})
+        if available:
+            assumed = pd.to_numeric(valid.assumed_sleep_seconds, errors="coerce")
+            row.update(n_assumed_sleep_nights=int(assumed.gt(0).sum()),
+                       assumed_sleep_minutes_total=float(assumed.sum()) / 60.)
+            if "unknown_time_seconds" in valid:
+                row["unknown_minutes_total"] = float(pd.to_numeric(
+                    valid.unknown_time_seconds, errors="coerce").sum()) / 60.
+            for source, target in (("observed_tst", "observed_tst"), ("observed_wake", "observed_waso")):
+                for method in AGGREGATION_METHODS:
+                    row[f"{target}_{method}_min"] = _aggregate_timedelta_minutes(valid[source], method)
+        rows.append(row)
+    return pd.DataFrame(rows, columns=columns)
+
+
 def write_sleep_exports(
     silver_root: str | Path,
     *,
@@ -477,6 +571,16 @@ def write_sleep_exports(
     median_path = output_dir / f"sleep_{visit}_median.csv"
     mean_df.to_csv(mean_path, index=False)
     median_df.to_csv(median_path, index=False)
+    (output_dir / f"sleep_{visit}_aggregation.json").write_text(json.dumps({
+        "sleep_wear_policy": SLEEP_WEAR_POLICY,
+        "min_wear_fraction": min_wear_fraction,
+        "wear_window": wear_window,
+        "coverage": "elapsed window minus recording edges and union of internal unknown/nonwear intervals",
+        "unknown_time": "never classified as wear or nonwear; aware inputs require saved interval evidence",
+        "historical_inputs": "naive files without an unknown-time audit retain explicitly labelled legacy span-only coverage",
+        "participant_count": len(median_df),
+        "sleep_subdir": str(sleep_subdir),
+    }, indent=2) + "\n")
     if min_wear_fraction is not None:
         audit_frames = []
         for subject, sleep_dir in _discover_sleep_dirs(
@@ -491,6 +595,18 @@ def write_sleep_exports(
             columns=["subject", "visit", "sleep_wear_valid", "sleep_wear_exclusion_reason"],
         )
         audit.to_csv(output_dir / f"sleep_{visit}_wear_qc.csv", index=False)
+        assumption_name = f"sleep_{visit}_assumptions.csv"
+        sleep_assumption_summary(audit).to_csv(output_dir / assumption_name, index=False)
+        metadata_path = output_dir / f"sleep_{visit}_aggregation.json"
+        metadata = json.loads(metadata_path.read_text())
+        metadata.update({
+            "sleep_time_support_policies": sorted(audit.get(
+                "sleep_time_support_policy", pd.Series(dtype=str)).dropna().astype(str).unique().tolist()),
+            "assumption_audit": assumption_name,
+            "assumption_scope": "Sleep summary estimates only; observed durations retained separately. "
+                                "Raw labels, unknown-time evidence, wear, boundaries and cardiac windows are unchanged.",
+        })
+        metadata_path.write_text(json.dumps(metadata, indent=2) + "\n")
     return mean_path, median_path, mean_df, median_df
 
 
