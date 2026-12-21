@@ -19,6 +19,7 @@ from .cohorts import KEYS, read_sensor_export
 from .gait import write_gait_exports
 from .gait_support import GaitQualityRule
 from .redcap import process_redcap, merge_redcap_with_sensors
+from .sleep_selection import order_primary_sleep_columns
 from ..common.output_state import _digest
 from ..common.time import TIME_POLICY
 from ..wrist.sleep.time_support import SLEEP_TIME_SUPPORT_POLICY, SleepMissingTimeOptions
@@ -255,7 +256,7 @@ def _assumptions(final, audit, report):
     for source, target in [('n_assumed_sleep_nights', 'sleep_n_assumed_sleep_nights'),
                            ('assumed_sleep_minutes_total', 'sleep_assumed_sleep_minutes_total')]:
         out[target] = chosen[source].to_numpy()
-    return out, chosen
+    return order_primary_sleep_columns(out), chosen
 
 
 def _code_identity():
