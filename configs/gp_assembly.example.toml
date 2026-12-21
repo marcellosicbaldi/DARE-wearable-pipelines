@@ -1,0 +1,18 @@
+# Copy to a private .local.toml. Relative paths resolve from this file's directory.
+# This command reads saved outputs; it does not run signal processing or inference.
+[gp_assembly]
+wrist_root = "~/dare-data/analyses/verified_wrist_summary"
+gait_run = "~/dare-data/lower_back_runs/completed_run"
+redcap_csv = "~/dare-data/REDCap/Bologna/fallspredict_data.csv"
+fratup_dir = "~/dare-data/gold/fratup" # omit to disable external FRAT-up imports
+output_root = "~/dare-data/analyses/NEW_gp_dataset"
+sleep_methods = ["mean", "median"]
+min_gait_wear_hours = 16.0 # strictly greater than this many estimated wear hours
+# Optional original metadata snapshot if the clinical export has since changed:
+# gait_metadata_csv = "~/dare-data/REDCap/Bologna/gait_metadata_snapshot.csv"
+
+[gp_assembly.gait_quality]
+min_bouts_mean = 10
+min_bouts_p90 = 20
+min_bouts_cv = 20
+min_days = 3

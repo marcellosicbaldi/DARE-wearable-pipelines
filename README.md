@@ -610,6 +610,17 @@ See [combined cohort assembly](docs/combined_cohorts.md),
 [clinical data processing](docs/redcap_processing.md), and
 [aggregation thresholds](docs/aggregation_thresholds_and_nonwear.md).
 
+For GP-only assembly from verified completed wrist and lower-back runs:
+
+```bash
+gp-assemble-dataset --config configs/gp_assembly.local.toml
+gp-assemble-dataset --config configs/gp_assembly.local.toml --run
+```
+
+The first command verifies and plans; `--run` publishes to a new versioned root.
+See [GP saved-dataset assembly](docs/gp_dataset_assembly.md) for private settings,
+source verification, eligibility rules and release provenance.
+
 ## Checks
 
 ```bash

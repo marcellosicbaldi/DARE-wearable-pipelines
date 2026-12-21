@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add `gp-assemble-dataset` for verified GP-only T0 assembly from saved wrist,
+  gait and clinical outputs. Keep mean/median alternatives, missing domains,
+  sleep assumptions, gait support and immutable source provenance explicit;
+  publish atomically to a new versioned root without inference.
+
 - Handle missing calibrated wrist axes in five-second sleep angles without
   filling native observations. Audit affected epochs as unknown, preserve exact
   finite-input behavior, and support verified cohort exports combining immutable
