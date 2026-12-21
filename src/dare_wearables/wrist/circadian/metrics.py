@@ -9,6 +9,9 @@ import polars as pl
 import matplotlib.pyplot as plt
 
 
+CIRCADIAN_CLOCK_POLICY = "circadian-rome-clock-v2"
+
+
 def load_and_calibrate_accelerometer(file_path: str,
                                      device: str = "GENEActiv") -> Tuple[pl.DataFrame, dict]:
     """
@@ -452,13 +455,19 @@ def _time_num_to_clock_string(time_num: float) -> Optional[str]:
 def compute_l5_m5(minute_df: pd.DataFrame,
                   value_col: str = "enmo_mg_imputed",
                   window_hours: float = 5.0,
-                  step_minutes: int = 10) -> Dict[str, float]:
+                  step_minutes: int = 10,
+                  *, clock_timezone: str = LOCAL_ZONE) -> Dict[str, float]:
     """
     Compute GGIR-style L5/M5 summaries from selected valid days.
 
     The implementation follows the part-6 idea more closely than a 24h mean
     profile: derive L5/M5 inside each valid day/window first, then average the
     daily values and times across the recording.
+
+    Aware window starts are converted to Rome before extracting clock hours;
+    ordering and window selection retain acquisition instants. Naive legacy
+    inputs keep their supplied wall-clock convention. ``clock_timezone='UTC'``
+    is available for explicitly reproducing the historical UTC-hour export.
     """
     per_day_rows: List[Dict[str, float]] = []
     window_minutes = int(round(window_hours * 60.0))
@@ -495,6 +504,9 @@ def compute_l5_m5(minute_df: pd.DataFrame,
 
         l5_start = pd.Timestamp(run_starts[l5_pos])
         m5_start = pd.Timestamp(run_starts[m5_pos])
+        if l5_start.tz is not None:
+            l5_start = l5_start.tz_convert(clock_timezone)
+            m5_start = m5_start.tz_convert(clock_timezone)
 
         l5_time_num = (
             l5_start.hour +
@@ -888,6 +900,8 @@ def circadian_pipeline(file_path: str,
         "intensity_threshold_vig_mg": float(intensity_thresholds_mg[2]),
         **ivis,
         **l5m5,
+        "circadian_clock_policy": CIRCADIAN_CLOCK_POLICY,
+        "circadian_clock_timezone": LOCAL_ZONE if minute_imputed.index.tz else "legacy_naive_wall_time",
         "cosinor_timeOffsetHours": cosinor_out["time_offset_hours"],
         "cosinor_mes": cosinor_out["MESOR_log1p_mg"],
         "cosinor_amp": cosinor_out["Amplitude_log1p_mg"],

@@ -104,3 +104,8 @@ assert not dataset.duplicated(["group", "subject", "visit"]).any()
 For a release, retain the exact dataset manifest, private configuration, package
 commit/version and parent roots. Point analyses at that versioned dataset.
 Merging a code change does not recreate or relabel already completed data.
+
+For completed aware-input datasets with the historical UTC-hour L5/M5 clock
+exports, use the [saved-minute clock refresh](circadian_clock_refresh.md) to
+publish a new version while retaining all other measurements and both original
+extractions.
