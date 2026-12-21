@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Export aware L5/M5 daily start times in Rome clock time before summarizing,
+  preserving native instants and window selection across DST. Provide a verified
+  saved-minute GP clock refresh that changes only four fields in a new versioned
+  extraction, with original manifests and all other measurements preserved.
+
 - Add `gp-assemble-dataset` for verified GP-only T0 assembly from saved wrist,
   gait and clinical outputs. Keep mean/median alternatives, missing domains,
   sleep assumptions, gait support and immutable source provenance explicit;

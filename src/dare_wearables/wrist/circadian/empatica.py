@@ -11,6 +11,7 @@ import polars as pl
 
 from dare_wearables.common.autocalibrate import autocalibrate
 from dare_wearables.wrist.circadian.metrics import (
+    CIRCADIAN_CLOCK_POLICY,
     build_mean_24h_profile,
     build_minute_table,
     classify_intensity_minutes,
@@ -562,6 +563,8 @@ def run_circadian_pipeline_gp_from_preprocessed(calibrated_df: pl.DataFrame,
         "intensity_threshold_vig_mg": float(intensity_thresholds_mg[2]),
         **ivis,
         **l5m5,
+        "circadian_clock_policy": CIRCADIAN_CLOCK_POLICY,
+        "circadian_clock_timezone": "Europe/Rome" if minute_imputed.index.tz else "legacy_naive_wall_time",
         "cosinor_timeOffsetHours": cosinor_out["time_offset_hours"],
         "cosinor_mes": cosinor_out["MESOR_log1p_mg"],
         "cosinor_amp": cosinor_out["Amplitude_log1p_mg"],
