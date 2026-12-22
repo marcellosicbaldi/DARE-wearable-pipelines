@@ -46,6 +46,20 @@ class GPAssemblyTests(unittest.TestCase):
                 'assumed_sleep_minutes_total': 1., 'assumption_metadata_available': True,
                 'sleep_time_support_policies': gp.SLEEP_TIME_SUPPORT_POLICY})
         self.csv(self.agg / 'sleep_T0_assumptions.csv', assumptions)
+        nightly = []
+        for subject, diary_count in [('900001', 3), ('900002', 2)]:
+            for day in range(1, 5 if subject == '900001' else 4):
+                for source in (['sleep_diary', 'HDCZA'] if day <= diary_count else ['HDCZA']):
+                    start = pd.Timestamp(f'2025-01-0{day} 22:00Z')
+                    tst = [380, 390, 430, 400][day-1] if subject == '900001' else (300 if source == 'sleep_diary' else 420)
+                    nightly.append(dict(subject=subject, visit='T0', guider_source=source,
+                        spt_start=start, spt_end=start+pd.Timedelta(hours=8), guider_start=start,
+                        guider_end=start+pd.Timedelta(hours=8), TST=pd.Timedelta(minutes=tst),
+                        WASO=pd.Timedelta(minutes=20), spt_found=True, sleep_wear_valid=True,
+                        assumed_sleep_seconds=60 if day==1 else 0,
+                        sleep_time_support_policy=gp.SLEEP_TIME_SUPPORT_POLICY,
+                        sleep_missing_max_seconds=3600., sleep_missing_assume_sleep=True))
+        self.csv(self.agg / 'sleep_T0_wear_qc.csv', nightly)
         self.json(self.agg / 'sleep_T0_aggregation.json', {'sleep_time_support_policies': [gp.SLEEP_TIME_SUPPORT_POLICY],
                                                         'min_wear_fraction': .85, 'wear_window': 'guider'})
         self.wrist_manifest()
@@ -92,12 +106,12 @@ class GPAssemblyTests(unittest.TestCase):
         self.assertFalse(report['model_inference_executed'])
         self.assertEqual(report['validation']['variants']['mean']['subjects'], 3)
         outputs = {}
-        for method, suffix, tst in [('mean', '', 400.), ('median', '_sleep_median', 390.)]:
+        for method, suffix, tst in [('mean', '', 400.), ('median', '_sleep_median', 395.)]:
             data = pd.read_csv(self.config.output_root / f'dataset/fallspredict_bologna_T0{suffix}.csv', dtype={'subject': str}).set_index('subject')
             outputs[method] = data
             self.assertEqual(data.loc['900001', 'sleep_tst_min'], tst)
-            self.assertEqual(data.loc['900001', 'sleep_source'], 'sleep_diary')
-            self.assertEqual(data.loc['900002', 'sleep_source'], 'HDCZA')
+            self.assertEqual(data.loc['900001', 'sleep_source'], 'mixed')
+            self.assertEqual(data.loc['900002', 'sleep_source'], 'mixed')
             self.assertTrue(pd.isna(data.loc['900002', 'sleep_diary_tst_min']))
             self.assertEqual(data.loc['900001', 'median_hr_night'], 60.)
             self.assertEqual(data.loc['900001', 'hrv_rmssd'], 50.)
@@ -195,10 +209,10 @@ class GPAssemblyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'populations differ'):gp.assemble_gp_dataset(self.config)
 
     def test_missing_assumption_evidence_is_not_silently_zero(self):
-        path = self.agg / 'sleep_T0_assumptions.csv'
-        frame = pd.read_csv(path);frame = frame.loc[frame.guider_source.eq('HDCZA')]
+        path = self.agg / 'sleep_T0_wear_qc.csv'
+        frame = pd.read_csv(path);frame['assumed_sleep_seconds'] = float('nan')
         frame.to_csv(path, index=False);self.wrist_manifest()
-        with self.assertRaisesRegex(ValueError, 'assumption audit'):
+        with self.assertRaisesRegex(ValueError, 'assumption evidence'):
             gp.assemble_gp_dataset(self.config, execute=True)
         self.assertFalse(self.config.output_root.exists())
 

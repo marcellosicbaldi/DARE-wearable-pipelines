@@ -150,20 +150,33 @@ from a present column whose observations happen to be missing.
 ## Prioritized sleep variables
 
 Production assembly adds one set of `sleep_*` variables, preserving the
-guider-specific columns. Source selection occurs **per participant**, after
-manual exclusions and minimum-data masks:
+guider-specific columns. Under `nightly-diary-hdcza-v1`, source selection occurs
+**per distinct Europe/Rome noon-to-noon night**, after the existing SPT,
+metric-availability and wear checks. Prefer an eligible diary-derived SPT;
+otherwise select eligible HDCZA. The local civil date preceding noon identifies
+an SPT that starts before noon. Civil noon boundaries enclose 23 or 25 elapsed
+hours at DST transitions; SPT instants and elapsed durations stay in UTC.
 
-1. Use `sleep_diary` when diary-guided TST is available and at least three
-   diary nights qualify under the existing rules.
-2. Otherwise use `HDCZA` when HDCZA-guided TST is available with at least three
-   qualifying nights.
-3. Otherwise leave the selected source, count and measurements missing.
+Identical repeated candidates collapse. Conflicting same-source candidates for
+one night are unavailable and an unambiguous other source can be selected.
+Across night dates, overlapping SPTs cannot both contribute: diary takes
+priority over HDCZA, and same-priority conflicts are quarantined. No conflicts
+are averaged, SPTs are not trimmed, and input order does not choose a winner.
 
-`sleep_source` records `sleep_diary` or `HDCZA`, and `sleep_n_valid_nights`
-records the chosen source's count. All selected measurements use that same
-source. A missing individual metric stays missing; it does not borrow another
-guider's value. Lower-back-guided sleep is not a fallback. This does not combine
-diary and HDCZA nights within a participant or change which nights qualify.
+Selected nightly values are pooled directly, before taking participant means
+or medians. Two diary nights plus two distinct HDCZA nights provide four
+observations. Each metric requires three finite, usable nightly values and
+exports `<sleep_metric>_n_valid_nights`. Missing values on a selected diary
+night do not borrow HDCZA values from the same night. Clock summaries retain
+the existing noon-anchored local-clock aggregation.
+
+`sleep_source` is `sleep_diary`, `HDCZA` or `mixed`, describing all selected
+nights even when fewer than three support a metric. `sleep_n_valid_nights` and
+`sleep_n_selected_nights` count unique selected SPTs; `sleep_n_diary_nights`
+and `sleep_n_hdcza_nights` record contributions. The per-metric counts, rather
+than this total, control availability. Lower-back-guided sleep is not a fallback.
+Source-only historical tables without the policy marker retain their explicit
+legacy subject-level behavior; rebuild from nightly tables to adopt this policy.
 
 The selected columns are `sleep_tst_min`, `sleep_waso_min`,
 `sleep_spt_duration_min`, `sleep_efficiency`, `sleep_n_awakenings`,

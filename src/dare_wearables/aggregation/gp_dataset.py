@@ -20,6 +20,7 @@ from .gait import write_gait_exports
 from .gait_support import GaitQualityRule
 from .redcap import process_redcap, merge_redcap_with_sensors
 from .sleep_selection import order_primary_sleep_columns
+from .nightly_sleep import select_sleep_nights, aggregate_selected_sleep, attach_selected_sleep, NIGHTLY_SLEEP_POLICY
 from ..common.output_state import _digest
 from ..common.time import TIME_POLICY
 from ..wrist.sleep.time_support import SLEEP_TIME_SUPPORT_POLICY, SleepMissingTimeOptions
@@ -152,7 +153,7 @@ def _prepare(config, config_path=None):
     for relative, expected in proof['outputs_sha256'].items():
         sources.remember(_manifest_path(config.wrist_root, relative), expected)
     folder = config.wrist_root / 'aggregation/T0'
-    required = [*DOMAIN_FILES.values(), 'sleep_T0_assumptions.csv', 'sleep_T0_aggregation.json',
+    required = [*DOMAIN_FILES.values(), 'sleep_T0_assumptions.csv', 'sleep_T0_aggregation.json', 'sleep_T0_wear_qc.csv',
                 *[f'sleep_T0_{method}.csv' for method in config.sleep_methods]]
     for name in required:
         _require(str((folder / name).resolve()) in sources.hashes, f'Unverified wrist export: {name}')
@@ -212,9 +213,15 @@ def _prepare(config, config_path=None):
     wrist = config.wrist_root / 'aggregation/T0'
     domains = {role: _read(wrist / name) for role, name in DOMAIN_FILES.items()}
     sleeps = {method: _read(wrist / f'sleep_T0_{method}.csv') for method in config.sleep_methods}
+    candidates = pd.read_csv(wrist / 'sleep_T0_wear_qc.csv', dtype={'subject': 'string', 'visit': 'string'})
+    selected, _ = select_sleep_nights(candidates)
+    _require('assumed_sleep_seconds' in selected and selected.assumed_sleep_seconds.notna().all(),
+             'Missing selected-sleep assumption evidence in nightly tables.')
+    sleeps = {method: attach_selected_sleep(frame, aggregate_selected_sleep(selected, frame, method=method))
+              for method, frame in sleeps.items()}
     populations = [set(frame.subject) for frame in sleeps.values()]
     _require(all(p == populations[0] for p in populations), 'Mean/median sleep populations differ.')
-    report = {'assembly_policy': ASSEMBLY_POLICY, 'scope': 'GP/BO only, T0',
+    report = {'assembly_policy': ASSEMBLY_POLICY, 'scope': 'GP/BO only, T0', 'sleep_selection_policy': NIGHTLY_SLEEP_POLICY,
               'config': {k: str(v) if isinstance(v, Path) else v for k, v in asdict(config).items()},
               'sleep_time_policy': proof['policy'], 'sleep_missing_time': asdict(options),
               'gait_policy': GAIT_POLICY, 'mcroberts_clock_policy': CLOCK_POLICY,
@@ -240,6 +247,9 @@ def _write(frame, path):
 
 
 def _assumptions(final, audit, report):
+    if 'sleep_selection_policy' in final:
+        selected = final[[c for c in final if c in KEYS or c.startswith('sleep_') and not c.startswith('sleep_diary_')]].copy()
+        return order_primary_sleep_columns(final), selected
     _require(not audit.duplicated([*KEYS, 'guider_source']).any(), 'Duplicate sleep assumption keys.')
     chosen = final[KEYS + ['sleep_source', 'sleep_n_valid_nights']].merge(
         audit.rename(columns={'guider_source': 'sleep_source'}), on=[*KEYS, 'sleep_source'],
@@ -285,6 +295,14 @@ def assemble_gp_dataset(config: GPAssemblyConfig, *, execute=False, config_path=
         for path in sorted(original.iterdir()):
             if path.is_file() and str(path.resolve()) in sources.hashes:
                 shutil.copy2(path, agg / path.name)
+        selected_nights, choices = select_sleep_nights(pd.read_csv(original / 'sleep_T0_wear_qc.csv', dtype={'subject': 'string', 'visit': 'string'}))
+        _write(selected_nights, audits / 'selected_sleep_nights.csv')
+        _write(choices, audits / 'sleep_night_selection.csv')
+        for method, frame in sleeps.items():
+            _write(frame, agg / f'sleep_T0_{method}.csv')
+        sleep_metadata = json.loads((agg / 'sleep_T0_aggregation.json').read_text())
+        sleep_metadata['sleep_selection_policy'] = NIGHTLY_SLEEP_POLICY
+        (agg / 'sleep_T0_aggregation.json').write_text(json.dumps(sleep_metadata, indent=2)+'\n')
         gait_path, _ = write_gait_exports(config.gait_run / 'silver', visit='T0', output_dir=agg,
             allow_legacy_hours=False, min_valid_hours=config.min_gait_wear_hours,
             quality_rule=config.gait_quality, redcap_csv=config.gait_metadata_csv or config.redcap_csv)

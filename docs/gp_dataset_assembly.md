@@ -3,7 +3,7 @@
 `gp-assemble-dataset` publishes one GP/BO T0 dataset from verified saved wrist
 summaries, a completed lower-back run, original clinical data and optional BO
 FRAT-up files. It retains clinical-only and sensor-only participants and uses
-the existing per-domain minimum-data and diary-first/HDCZA fallback rules.
+the existing per-domain minimum-data rules and nightly diary-first/HDCZA fallback.
 Mean and median sleep are alternative datasets, never stacked participant rows.
 Ravenna data and its participant-specific exclusions are outside this command.
 
@@ -38,6 +38,12 @@ The wrist root must contain `sleep_policy_refresh.json`, with a completed
 `aggregation/T0` contains the selected mean/median sleep tables, HR, HRV,
 activity, sleep assumption audit and sleep aggregation metadata. The current
 study requires the saved 85% wear filter over the guider window. The command
+also requires the hashed `sleep_T0_wear_qc.csv` nightly table. It selects one
+eligible SPT per Rome noon-to-noon night before pooling observations and
+applying the three-night minimum separately to each primary sleep metric.
+`audits/selected_sleep_nights.csv` and `audits/sleep_night_selection.csv`
+record the chosen source and every duplicate/conflict decision.
+The command
 uses the recorded missing-time options; it does not change those options or
 recompute sleep metrics. A different sleep policy requires an explicit upstream
 refresh first. Missing domain rows stay missing after the outer join.
@@ -109,3 +115,26 @@ For completed aware-input datasets with the historical UTC-hour L5/M5 clock
 exports, use the [saved-minute clock refresh](circadian_clock_refresh.md) to
 publish a new version while retaining all other measurements and both original
 extractions.
+
+## Refresh an existing extraction from saved VH2015 nights
+
+Use a new output root. This command preserves source-specific summaries and
+every non-primary cell, including clinical, HR, HRV, circadian and gait values.
+It changes primary sleep summaries and their contribution/support metadata.
+The earlier wear, timestamp, SPT and bounded missing-time policies are verified
+and retained. No raw signal processing or inference runs.
+
+```bash
+python -m dare_wearables.aggregation.sleep_night_refresh \
+  --parent-root /data/gp_v3 --nightly-root /data/saved_vh2015 \
+  --output-root /data/gp_v4 --sleepnet-run /data/completed_sleepnet_v3
+# Repeat with --run to publish after inspecting the plan.
+```
+
+The optional SleepNet audit lists every selected SPT and whether an exact
+completed inference context exists. Merely overlapping coverage cannot replace
+inference over a different SPT because model context changes. Reuse additionally
+requires the same recorded signal/calibration/model identities. Subjects with
+fewer than three selected nights are listed separately from work needed for
+supported primary analyses. The command never launches inference or changes
+the existing SleepNet run.
