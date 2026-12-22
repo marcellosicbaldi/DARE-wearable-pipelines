@@ -184,7 +184,9 @@ def _output_columns() -> list[str]:
     for guider_source in GUIDER_ORDER:
         columns.extend(_sleep_columns_for_guider(guider_source))
     columns.extend(f"circadian_{column}" for column in CIRCADIAN_COLUMNS)
-    return columns
+    from .sleep_selection import SELECTED_SLEEP_COLUMNS, PRIMARY_SLEEP_METADATA_COLUMNS
+    from .nightly_sleep import NIGHTLY_METADATA
+    return list(dict.fromkeys(columns + list(SELECTED_SLEEP_COLUMNS + PRIMARY_SLEEP_METADATA_COLUMNS + NIGHTLY_METADATA)))
 
 
 def _read_csv_if_exists(path: Path) -> pd.DataFrame:
@@ -485,6 +487,15 @@ def aggregate_subject_sleep(
         else:
             _add_sleep_values(row, sleep_df, guider_source=guider_source, method=method)
     _add_circadian_values(row, circadian_df)
+    from .nightly_sleep import select_sleep_nights, aggregate_selected_sleep
+    required = ['subject', 'visit', 'guider_source', 'spt_start', 'spt_end', 'sleep_wear_valid']
+    candidates = sleep_df.assign(subject=str(subject), visit=str(visit))
+    if 'sleep_wear_valid' not in candidates:
+        candidates['sleep_wear_valid'] = True  # Explicit min_wear_fraction=None API.
+    candidates = candidates.reindex(columns=list(dict.fromkeys([*candidates.columns, *required])))
+    chosen, _ = select_sleep_nights(candidates)
+    primary = aggregate_selected_sleep(chosen, pd.DataFrame([{'subject': str(subject), 'visit': str(visit)}]), method=method)
+    row.update(primary.iloc[0].to_dict())
     return row
 
 
@@ -572,6 +583,7 @@ def write_sleep_exports(
     mean_df.to_csv(mean_path, index=False)
     median_df.to_csv(median_path, index=False)
     (output_dir / f"sleep_{visit}_aggregation.json").write_text(json.dumps({
+        'sleep_selection_policy': 'nightly-diary-hdcza-v1',
         "sleep_wear_policy": SLEEP_WEAR_POLICY,
         "min_wear_fraction": min_wear_fraction,
         "wear_window": wear_window,
@@ -595,11 +607,17 @@ def write_sleep_exports(
             columns=["subject", "visit", "sleep_wear_valid", "sleep_wear_exclusion_reason"],
         )
         audit.to_csv(output_dir / f"sleep_{visit}_wear_qc.csv", index=False)
+        from .nightly_sleep import select_sleep_nights, NIGHTLY_SLEEP_POLICY
+        audit = audit.reindex(columns=list(dict.fromkeys([*audit.columns, 'guider_source', 'spt_start', 'spt_end'])))
+        selected, choices = select_sleep_nights(audit)
+        selected.to_csv(output_dir / f'sleep_{visit}_selected_nights.csv', index=False)
+        choices.to_csv(output_dir / f'sleep_{visit}_selection_audit.csv', index=False)
         assumption_name = f"sleep_{visit}_assumptions.csv"
         sleep_assumption_summary(audit).to_csv(output_dir / assumption_name, index=False)
         metadata_path = output_dir / f"sleep_{visit}_aggregation.json"
         metadata = json.loads(metadata_path.read_text())
         metadata.update({
+            'sleep_selection_policy': NIGHTLY_SLEEP_POLICY,
             "sleep_time_support_policies": sorted(audit.get(
                 "sleep_time_support_policy", pd.Series(dtype=str)).dropna().astype(str).unique().tolist()),
             "assumption_audit": assumption_name,

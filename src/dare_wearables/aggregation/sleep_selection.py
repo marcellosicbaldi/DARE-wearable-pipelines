@@ -1,4 +1,4 @@
-"""Participant-level diary-first sleep selection after nightly QC."""
+"""Preserve nightly sleep selection and enforce metric-specific support."""
 from __future__ import annotations
 
 import numpy as np
@@ -32,7 +32,8 @@ def order_primary_sleep_columns(frame: pd.DataFrame) -> pd.DataFrame:
     Preserve the relative order and values of both the moved and other columns.
     Exclusion flags and clinical sleep fields are not selected measurements.
     """
-    primary = set(SELECTED_SLEEP_COLUMNS + PRIMARY_SLEEP_METADATA_COLUMNS)
+    from .nightly_sleep import NIGHTLY_METADATA
+    primary = set(SELECTED_SLEEP_COLUMNS + PRIMARY_SLEEP_METADATA_COLUMNS + NIGHTLY_METADATA)
     moved = [column for column in frame if column in primary]
     remaining = [column for column in frame if column not in primary]
     if not moved:
@@ -47,14 +48,32 @@ def order_primary_sleep_columns(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def add_prioritized_sleep(frame: pd.DataFrame, *, min_valid_nights: int = 3) -> pd.DataFrame:
-    """Choose one source per row: eligible diary, otherwise eligible HDCZA.
+    """Enforce support on precomputed nightly selection without reselecting it.
 
-    Eligibility requires a usable TST and enough nights after all exclusions.
+    Source-only historical tables retain the legacy subject-level selector.
+    Production sleep aggregation/GP assembly provide the nightly policy marker
+    and metric-specific counts; pooled values are never reconstructed from
+    source-level means or medians. Legacy eligibility requires a usable TST
+    and enough nights after all exclusions.
     Missing individual fields within the chosen source remain missing.  When
     final column selection has removed a source's clocks, an existing selected
     value is retained only if the selected source remains the same.
     """
     out = frame.copy()
+    if 'sleep_selection_policy' in out:
+        from .nightly_sleep import NIGHTLY_SLEEP_POLICY
+        policies = set(out.sleep_selection_policy.dropna())
+        if policies.difference({NIGHTLY_SLEEP_POLICY}):
+            raise ValueError('Unsupported sleep selection policy; refresh nightly aggregation.')
+        for target in SLEEP_SELECTION_FIELDS.values():
+            if target not in out:
+                continue
+            count = target + '_n_valid_nights'
+            counts = pd.to_numeric(out[count], errors='coerce') if count in out else pd.Series(np.nan, index=out.index)
+            if (out[target].notna() & (counts.isna() | out.sleep_selection_policy.isna())).any():
+                raise ValueError(f'Populated {target} requires nightly selection policy and {count}.')
+            out[target] = out[target].mask(counts.lt(min_valid_nights) | ~np.isfinite(counts))
+        return order_primary_sleep_columns(out)
     if not {"sleep_diary_tst_min", "hdcza_tst_min"}.intersection(out):
         return out
 

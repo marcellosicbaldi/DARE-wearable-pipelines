@@ -96,6 +96,8 @@ def apply_analysis_exclusions(frame: pd.DataFrame, *, exclusions: AnalysisExclus
     if missing := required.difference(frame.columns):
         raise ValueError(f"Analysis exclusions require columns: {sorted(missing)}")
     out = frame.copy()
+    from .nightly_sleep import NIGHTLY_METADATA
+    from .sleep_selection import PRIMARY_SLEEP_METADATA_COLUMNS
     subjects = normalize_subjects(out["subject"])
     t0 = out["visit"].eq("T0").fillna(False)
     sleep_mask = (
@@ -103,7 +105,7 @@ def apply_analysis_exclusions(frame: pd.DataFrame, *, exclusions: AnalysisExclus
         & subjects.isin(normalize_subjects(pd.Series(exclusions.sleep_circadian_ids, dtype="string")))
     )
     for column in out.columns:
-        if column.startswith(SLEEP_CIRCADIAN_ACTIVITY_PREFIXES) or column in SELECTED_SLEEP_COLUMNS:
+        if column.startswith(SLEEP_CIRCADIAN_ACTIVITY_PREFIXES) or column in SELECTED_SLEEP_COLUMNS + NIGHTLY_METADATA + PRIMARY_SLEEP_METADATA_COLUMNS:
             out[column] = out[column].mask(sleep_mask)
     # Keep historical schema columns, explicitly marking that HRV has no manual mask.
     out["rmssd_sdnn_exclusion"] = pd.Series(0, index=out.index, dtype="int8")
